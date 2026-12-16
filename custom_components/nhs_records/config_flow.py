@@ -8,7 +8,9 @@ import aiohttp
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlowWithReload
 from homeassistant.core import callback
-from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
+from homeassistant.helpers.selector import (
+    EntitySelector, EntitySelectorConfig, TextSelector, TextSelectorConfig, TextSelectorType,
+)
 
 from .const import (
     CONF_DEVICE, CONF_EMAIL, CONF_INTERVAL_HOURS, CONF_PASSWORD, CONF_PERSON,
@@ -52,13 +54,17 @@ class NhsRecordsConfigFlow(ConfigFlow, domain=DOMAIN):
             status = await self._client.begin(
                 self._data[CONF_EMAIL], self._data[CONF_PASSWORD], self._data.get(CONF_DEVICE))
         except NhsBadCredentials:
+            _LOGGER.warning("NHS login said the email or password is incorrect")
             return None, "invalid_auth"
         except NhsRateLimited:
             await self._close()
             return self.async_abort(reason="rate_limited"), None
-        except (aiohttp.ClientError, NhsError) as err:
-            _LOGGER.warning("Could not log in to NHS services: %s", err)
+        except aiohttp.ClientError as err:
+            _LOGGER.warning("Could not reach NHS services: %s", err)
             return None, "cannot_connect"
+        except NhsError as err:
+            _LOGGER.warning("NHS login did not accept the sign-in: %s", err)
+            return None, "login_failed"
         if status == "needs_code":
             self._code_attempts = 0
             return await self.async_step_code(), None
@@ -78,15 +84,15 @@ class NhsRecordsConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             await self.async_set_unique_id(user_input[CONF_PERSON])
             self._abort_if_unique_id_configured()
-            self._data = dict(user_input)
+            self._data = {**user_input, CONF_EMAIL: user_input[CONF_EMAIL].strip()}
             result, error = await self._begin()
             if result is not None:
                 return result
             errors["base"] = error or "cannot_connect"
         schema = vol.Schema({
             vol.Required(CONF_PERSON): EntitySelector(EntitySelectorConfig(domain="person")),
-            vol.Required(CONF_EMAIL): str,
-            vol.Required(CONF_PASSWORD): str,
+            vol.Required(CONF_EMAIL): TextSelector(TextSelectorConfig(type=TextSelectorType.EMAIL, autocomplete="username")),
+            vol.Required(CONF_PASSWORD): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD, autocomplete="current-password")),
         })
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
 

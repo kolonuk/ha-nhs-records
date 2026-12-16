@@ -33,3 +33,12 @@ async def test_trusted_login_then_read_record_for_real():
         results = record["testResults"]["data"]
         assert isinstance(results, list) and results, "expected at least one test result"
         assert isinstance(await client.test_result_detail(results[0]["id"]), str)
+
+
+async def test_wrong_password_is_reported_as_wrong_password_for_real():
+    """Uses a made-up address, so no real account is touched and no text message is sent."""
+    from custom_components.nhs_records.nhs_client import NhsBadCredentials
+
+    async with aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True)) as http:
+        with pytest.raises(NhsBadCredentials):
+            await NhsClient(http).begin("nobody.at.all@example.invalid", "NotARealPassword1!", None, send_code=False)

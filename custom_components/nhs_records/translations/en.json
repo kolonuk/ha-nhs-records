@@ -24,8 +24,9 @@
     },
     "error": {
       "cannot_connect": "Could not reach the login service.",
-      "invalid_auth": "Email or password was not accepted.",
-      "invalid_code": "That code was not accepted."
+      "invalid_auth": "NHS login says the email or password is incorrect. Check you can sign in at nhsapp.service.nhs.uk with the same details.",
+      "invalid_code": "That code was not accepted.",
+      "login_failed": "NHS login rejected the sign-in for a reason other than the password. Details are in the Home Assistant log (search for nhs_records)."
     },
     "abort": {
       "already_configured": "This person is already linked.",

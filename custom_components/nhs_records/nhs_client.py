@@ -159,7 +159,13 @@ class NhsClient:
                                    timeout=TIMEOUT) as resp:
             self._check_rate_limit(resp)
             if resp.status == 401:
-                raise NhsBadCredentials("email or password not accepted")
+                text = await resp.text()
+                # NHS answers a wrong password with {"error": "Incorrect username or password."}. Any other
+                # 401 (for example {"message": "Unauthorized"}) means the sign-in itself was rejected, which
+                # must not be reported to the user as a wrong password.
+                if "Incorrect username or password" in text:
+                    raise NhsBadCredentials("email or password not accepted")
+                raise NhsError(f"NHS login rejected the sign-in request (HTTP 401): {text[:120]}")
             resp.raise_for_status()
             body = await resp.json()
         self._signin_sid = body.get("session_id", self._login_sid)
