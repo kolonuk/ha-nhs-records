@@ -9,3 +9,4 @@ __pycache__/
 .superpowers/
 spike/
 docs/superpowers/
+!custom_components/nhs_records/brand/*.png
