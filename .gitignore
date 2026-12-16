@@ -1,0 +1,11 @@
+*.har
+state*.json
+*.png
+*.log
+node_modules/
+.venv/
+__pycache__/
+.pytest_cache/
+.superpowers/
+spike/
+docs/superpowers/
