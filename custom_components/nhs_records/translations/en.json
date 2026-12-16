@@ -7,18 +7,19 @@
         "data": {
           "person": "Person",
           "email": "NHS login email",
-          "password": "NHS login password",
-          "sidecar_url": "Login service URL"
+          "password": "NHS login password"
         }
       },
       "code": {
         "title": "Enter the security code",
-        "description": "NHS login sent a 6-digit code by text message. Enter it once; the device is then trusted and you will not be asked again for about a year.",
-        "data": { "code": "Security code" }
+        "description": "NHS login sent a 6-digit code by text message. Enter it once; this Home Assistant is then trusted and you will not be asked again for about a year.",
+        "data": {
+          "code": "Security code"
+        }
       },
       "reauth_confirm": {
         "title": "NHS login needs to be refreshed",
-        "description": "The NHS no longer trusts this device. Select submit and a new text message code will be sent."
+        "description": "The NHS no longer trusts this Home Assistant. Select submit and a new text message code will be sent."
       }
     },
     "error": {
@@ -37,7 +38,9 @@
     "step": {
       "init": {
         "title": "NHS Records options",
-        "data": { "interval_hours": "Refresh every (hours)" }
+        "data": {
+          "interval_hours": "Refresh every (hours)"
+        }
       }
     }
   }

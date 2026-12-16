@@ -1,8 +1,0 @@
-{"response": {
-  "supplier": "Tpp",
-  "testResults": {"hasAccess": true, "hasErrored": false, "recordCount": 2, "data": [
-    {"id": "aaa1", "date": {"value": "2026-12-14T00:00:00Z", "datePart": null}, "description": "Pathology - TSH", "associatedTexts": [], "testResultValues": []},
-    {"id": "bbb2", "date": {"value": "2026-11-02T00:00:00Z", "datePart": null}, "description": "Pathology - Full blood count", "associatedTexts": [], "testResultValues": []}
-  ]},
-  "documents": {"hasAccess": true, "recordCount": 0, "data": []}
-}}

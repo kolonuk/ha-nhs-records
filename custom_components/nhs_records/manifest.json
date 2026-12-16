@@ -1,12 +1,15 @@
 {
-  "domain": "nhs_records",
-  "name": "NHS Records",
   "codeowners": [],
   "config_flow": true,
-  "dependencies": ["person"],
+  "dependencies": [
+    "person"
+  ],
   "documentation": "https://github.com/kolonuk/ha-nhs-records",
+  "domain": "nhs_records",
   "integration_type": "service",
   "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/kolonuk/ha-nhs-records/issues",
+  "name": "NHS Records",
   "requirements": [],
   "version": "0.1.0"
 }
