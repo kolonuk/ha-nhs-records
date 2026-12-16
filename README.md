@@ -48,6 +48,10 @@ Your NHS password, the device cookie and your results are kept by Home Assistant
 
 runs the unit tests in a container. Most of what matters here can only be checked against the real NHS service, so there is also a live test in `tests/live`. It is skipped unless you give it your own credentials and a trusted device cookie, and it needs the Home Assistant pytest plugin switched off (`-p no:homeassistant`) so it's allowed to use the network. NHS replaces the device cookie on every use, so the test writes the new one to a file you name.
 
+## Releases
+
+Versions are `MAJOR.MM`, for example `0.01`, `0.02` up to `0.99`, then `1.00`. A release is made by running the Release workflow by hand from the Actions tab: leave the version blank for the next minor, or type a version such as `1.00` to start a new major one. HACS installs from releases, so commits to `main` only reach people once a release is published.
+
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
