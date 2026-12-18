@@ -1,0 +1,25 @@
+title = "ha-nhs-records"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "nhs-number"
+description = "NHS number (10 digits written in the 3-3-4 layout)"
+regex = '''\b\d{3}[ -]\d{3}[ -]\d{4}\b'''
+keywords = ["nhs"]
+
+[[rules]]
+id = "uk-phone-number"
+description = "UK phone number"
+regex = '''(?:\+44\s?7\d{3}|\b07\d{3})\s?\d{3}\s?\d{3}\b'''
+
+[[rules]]
+id = "private-ip-address"
+description = "Private network address (192.168.x.x, 10.x.x.x)"
+regex = '''\b(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})\b'''
+
+[[rules]]
+id = "real-email-address"
+description = "Email address that is not an example placeholder"
+regex = '''[A-Za-z0-9._%+-]+@(?:gmail|googlemail|outlook|hotmail|yahoo|icloud|kolon)\.[a-z.]+'''

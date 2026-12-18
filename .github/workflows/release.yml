@@ -17,15 +17,12 @@ permissions:
 concurrency: release
 
 jobs:
-  test:
+  validate:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: ./tests/run.sh
+    uses: ./.github/workflows/validate.yml
 
   release:
-    needs: test
+    needs: validate
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
