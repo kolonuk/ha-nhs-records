@@ -35,6 +35,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/ruff-action@v3
+        with:
+          version: "0.17.8"
       - name: Check the panel script parses
         run: node --check custom_components/nhs_records/frontend/nhs-records-panel.js
 
