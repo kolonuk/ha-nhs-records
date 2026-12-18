@@ -59,22 +59,22 @@ Open the integration, select Configure, and choose an **AI helper**: any AI task
 
 - Scanned letters and PDFs are read and turned into text, in the background, once each. A local model can take a few minutes a page.
 - A **Review with AI** button (on the NHS page, and as a button entity) writes a short plain-English review: what's new, what needs attention, and questions to ask your GP. It's a starting point for a conversation, not medical advice, and it can be wrong.
-- You can also pick other sensors (a watch, scales, a sleep machine) to include in that review. For each one it sees today's value and the last few days, and is told when a value hasn't changed for days.
+- You can also pick other sensors (smart watches or rings, smart body scales, smart gym equipment, CPAP machines, glucose monitors, blood pressure & temperature & oxygen sensors, heart monitors, and much more) to include in that review. For each one it sees today's value and the last few days, and is told when a value hasn't changed for days.
 
-The review has to fit the AI's context window. Ollama defaults to 8192 tokens, and a thinking model uses many of those before it answers, so the review is kept short and the prompt trimmed. If an answer comes back empty, the plugin asks once more; if your model still struggles, give it a larger context window.
+The review has to fit the AI's context window. Local Ollama defaults to 8192 tokens, and a thinking model uses much or that before it answers, so the review is kept short and the prompt trimmed.
 
-Anything the AI is given leaves Home Assistant if the AI is a cloud service, so a local one such as Ollama keeps it on your network. It is off unless you choose one.
+Anything the AI is given leaves your control if the AI is a cloud service, so a local one such as Ollama keeps it on your network.
 
 ## Good to know
 
-- **Text messages.** Only setting up and re-authenticating send a text. A normal refresh never does. If the NHS stops trusting Home Assistant, you'll get a prompt to re-authenticate and enter a new code.
-- **Too many texts.** NHS login limits how many codes you can ask for. If you see that message, wait 15 minutes.
+- **Text messages.** Only setting up and re-authenticating sends a 2FA text message. If the NHS stops trusting Home Assistant, you'll get a prompt to re-authenticate and enter a new code.
+- **Too many texts.** NHS login limits how many codes you can ask for in a 15 minute cycle.
 - **Wrong password message.** Check you can sign in at [nhsapp.service.nhs.uk](https://www.nhsapp.service.nhs.uk) with the same details. Errors are written to the Home Assistant log (search for `nhs_records`).
 - **Updating.** In HACS, update when a new release shows up, then restart Home Assistant.
 
 ## Privacy
 
-Your NHS password, a device token and your record (including the text of your letters and documents) are stored by Home Assistant, which doesn't encrypt its storage, so look after your backups. Anyone who can log in to your Home Assistant can see the NHS page and sensors. Nothing is sent anywhere except to NHS servers and, if you turn it on, the AI helper you choose.
+Your NHS password, a device token and your record (including the text of your letters and documents) are stored by Home Assistant, which doesn't encrypt its storage, so look after your backups. Anyone who can log in to your Home Assistant can see the NHS page and sensors.
 
 ## Developers
 
