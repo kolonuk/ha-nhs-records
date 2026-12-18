@@ -18,5 +18,5 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/kolonuk/ha-nhs-records/issues",
   "requirements": [],
-  "version": "0.07"
+  "version": "0.08"
 }
