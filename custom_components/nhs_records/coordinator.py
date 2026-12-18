@@ -14,6 +14,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from . import documents as docs
 from . import normalise
 from .const import CONF_DEVICE, CONF_EMAIL, CONF_INTERVAL_HOURS, CONF_PASSWORD, DEFAULT_INTERVAL_HOURS, DOMAIN
 from .nhs_client import (
@@ -22,6 +23,15 @@ from .nhs_client import (
 
 _LOGGER = logging.getLogger(__name__)
 MAX_RESULTS = 50
+MAX_DOCUMENT_FETCHES = 25  # per refresh; the rest are picked up on the next one
+IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff"}  # can't be read as text, so never downloaded
+_NO_GP = {"upcoming": [], "past": []}
+_NO_HOSPITAL = {"upcoming": [], "past": [], "attachments": []}
+
+
+def _long_date(value: str | None) -> str:
+    parsed = dt_util.parse_datetime(value) if value else None
+    return f"{parsed.day} {parsed:%B %Y}" if parsed else ""
 
 
 class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -32,6 +42,8 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._entry = entry
         self._store: Store[dict[str, str]] = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_details")
         self._details: dict[str, str] | None = None
+        self._doc_store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_documents")
+        self._doc_cache: dict[str, Any] | None = None
 
     def _remember_device(self, client: NhsClient) -> None:
         """NHS rotates the device cookie on every trusted login and the old one stops working,
@@ -77,15 +89,50 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _fetch(self, client: NhsClient) -> dict[str, Any]:
         record = await client.record()
         prev = self.data or {}
+        gp = await self._optional(client.appointments, normalise.appointments, prev.get("gp_appointments", _NO_GP))
+        hospital = await self._optional(client.hospital, normalise.hospital, prev.get("hospital", _NO_HOSPITAL))
+        messages = await self._optional(client.messages, normalise.messages, prev.get("messages", []))
         return {
             "test_results": await self._results(client, record.get("testResults", {}).get("data", [])),
             "medications": normalise.medications((record.get("medications") or {}).get("data")),
-            "documents": normalise.documents((record.get("documents") or {}).get("data")),
-            "appointments": await self._optional(client.appointments, normalise.appointments,
-                                                 prev.get("appointments", normalise.appointments(None))),
+            "documents": await self._documents(client, normalise.documents((record.get("documents") or {}).get("data"))),
+            "gp_appointments": gp,
+            "hospital": hospital,
+            "appointments": normalise.merge_appointments(gp, hospital),
             "courses": await self._optional(client.courses, normalise.courses, prev.get("courses", [])),
+            "messages": messages,
+            "actions": normalise.actions(messages, hospital, today=dt_util.now().date()),
             "updated": dt_util.utcnow().isoformat(),
         }
+
+    async def _documents(self, client: NhsClient, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Attach readable text to each document. Each file is downloaded once and its text cached."""
+        if self._doc_cache is None:
+            self._doc_cache = await self._doc_store.async_load() or {}
+        fetched, changed = 0, False
+        out = []
+        for d in items:
+            did = d["id"]
+            if did not in self._doc_cache and fetched < MAX_DOCUMENT_FETCHES and did:
+                if (d["extension"] or "").lower() in IMAGE_EXTENSIONS:
+                    self._doc_cache[did], changed = {"text": None, "kind": (d["extension"] or "").lower()}, True
+                else:
+                    try:
+                        fetched += 1
+                        kind = await client.document_type(did, d["extension"])
+                        label = f"{d['type'] or 'Document'} added on {_long_date(d['date'])}"
+                        data = await client.download_document(did, kind, label)
+                        self._doc_cache[did] = {"text": docs.extract_text(data), "kind": docs.sniff(data)}
+                        changed = True
+                    except NhsAuthExpired:
+                        raise
+                    except Exception:  # noqa: BLE001 - one unreadable document must not lose the whole refresh
+                        _LOGGER.debug("could not read a document; will retry next refresh")
+            cached = self._doc_cache.get(did, {})
+            out.append({**d, "text": cached.get("text"), "kind": cached.get("kind")})
+        if changed:
+            await self._doc_store.async_save(self._doc_cache)
+        return out
 
     async def _results(self, client: NhsClient, raw: list[dict]) -> list[dict]:
         """Normalise results, newest first, attaching cached detail text (fetched once per id)."""

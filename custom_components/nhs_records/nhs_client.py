@@ -60,6 +60,7 @@ class Endpoints:
     auth: str = "https://auth.login.nhs.uk"
     app_api: str = "https://api.nhsapp.service.nhs.uk"
     app_web: str = "https://www.nhsapp.service.nhs.uk"
+    secondary_care: str = "https://secondarycareadapterapi.nhsapp.service.nhs.uk"
     cookie_domain: str | None = "login.nhs.uk"
 
 
@@ -83,6 +84,7 @@ class NhsClient:
         self._e = endpoints or Endpoints()
         self._csrf = ""
         self._patient_id = ""
+        self._access_token = ""
         self._login_sid = ""
         self._signin_sid = ""
         self._verifier = ""
@@ -221,30 +223,32 @@ class NhsClient:
         raise NhsError("NHS login did not return an authorisation code")
 
     # ---- NHS App
-    def _app_headers(self, *, authed: bool = True) -> dict[str, str]:
+    def _app_headers(self, *, authed: bool = True, bearer: bool = False) -> dict[str, str]:
         h = {"accept": "application/json", "origin": self._e.app_web, "referer": f"{self._e.app_web}/",
              "nhso-request-id": str(uuid.uuid4()), "user-agent": USER_AGENT}
         if authed:
-            h["x-csrf-token"] = self._csrf
-            h["nhso-patient-id"] = self._patient_id
+            h["x-csrf-token"], h["nhso-patient-id"] = self._csrf, self._patient_id
+        if bearer:
+            h["authorization"] = f"Bearer {self._access_token}"  # the messages and hospital services want this too
         return h
 
     async def _app(self, method: str, path: str, *, json_body: Any = None, params: dict | None = None,
-                   authed: bool = True) -> Any:
-        async with self._http.request(method, f"{self._e.app_api}{path}", json=json_body, params=params,
-                                      headers=self._app_headers(authed=authed), timeout=TIMEOUT) as resp:
+                   authed: bool = True, bearer: bool = False, base: str | None = None, raw: bool = False) -> Any:
+        async with self._http.request(method, f"{base or self._e.app_api}{path}", json=json_body, params=params,
+                                      headers=self._app_headers(authed=authed, bearer=bearer), timeout=TIMEOUT) as resp:
             if resp.status in (401, 403):
                 raise NhsAuthExpired(f"HTTP {resp.status} for {path}")
             if resp.status in (598, 599):
                 raise NhsError(f"NHS App refused {path} (HTTP {resp.status})")
             resp.raise_for_status()
-            return await resp.json()
+            return await resp.read() if raw else await resp.json()
 
     async def _open_app_session(self, code: str) -> None:
         data = await self._app("POST", "/v1/session", authed=False, json_body={
             "authCode": code, "codeVerifier": self._verifier, "redirectUrl": f"{self._e.app_web}/auth-return",
             "integrationReferrer": None, "referrerOrigin": None})
         self._csrf, self._patient_id = data["token"], data["patientSessionId"]
+        self._access_token = data.get("accessToken") or ""
         await self._open_gp_session()
 
     async def _open_gp_session(self) -> None:
@@ -272,6 +276,25 @@ class NhsClient:
     async def courses(self) -> dict[str, Any]:
         """Repeat prescription courses."""
         return await self._app("GET", "/v1/patient/courses")
+
+    async def hospital(self) -> dict[str, Any]:
+        """Hospital and specialist appointments, referrals and actions."""
+        return await self._app("GET", "/v1/SecondaryCare/summary/", base=self._e.secondary_care)
+
+    async def messages(self) -> dict[str, Any]:
+        """NHS App messages, with their full text. Read-only: never opens a message, so nothing is marked read."""
+        return await self._app("GET", "/v2/api/users/me/messages",
+                               params={"index": "0", "count": "50", "isRemoved": "false"}, bearer=True)
+
+    async def document_type(self, document_id: str, extension: str | None) -> str:
+        """Open a document the way the website does; returns its real file type (letters report "doc")."""
+        data = await self._app("POST", f"/v1/documents/{document_id}", json_body={"type": extension or "", "name": None})
+        return (data.get("type") or extension or "").strip().lower()
+
+    async def download_document(self, document_id: str, file_type: str, name: str) -> bytes:
+        """The document's file contents (this is what the website's Download link fetches)."""
+        return await self._app("POST", f"/v1/documents/{document_id}/download",
+                               json_body={"type": file_type, "name": name}, raw=True)
 
     async def test_result_detail(self, result_id: str) -> str:
         data = await self._app("GET", "/v1/patient/test-result", params={"testResultId": result_id})

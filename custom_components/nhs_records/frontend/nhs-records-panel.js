@@ -1,11 +1,13 @@
 // Sidebar page for NHS Records. Plain JavaScript, no build step. Everything shown comes from the
 // sensors this integration creates, so it needs no extra permissions or API calls.
 const SECTIONS = [
+  ["actions", "To do"],
   ["appointments", "Appointments"],
+  ["messages", "Messages"],
   ["test_results", "Test results"],
+  ["documents", "Documents and letters"],
   ["prescriptions", "Repeat prescriptions"],
   ["medicines", "Current medicines"],
-  ["documents", "Documents"],
 ];
 
 function h(tag, props, ...children) {
@@ -72,12 +74,21 @@ class NhsRecordsPanel extends HTMLElement {
   }
 
   _appointment(a) {
-    return h("li", {}, h("b", {}, this._date(a.start, true)), " ", a.title || "Appointment", a.location ? ` (${a.location})` : "");
+    const note = a.status && a.status !== "fulfilled" && a.status !== "booked" ? ` [${a.status}]` : "";
+    const where = [a.session && a.source === "hospital" ? a.session : null, a.location].filter(Boolean).join(", ");
+    return h("li", {}, h("b", {}, this._date(a.start, true)), " ", a.title || "Appointment", where ? ` (${where})` : "", note);
   }
 
   _section(kind, state) {
     const a = state.attributes;
     switch (kind) {
+      case "actions":
+        return this._list((a.items || []).map((x) => h("li", {}, x.summary)), "Nothing needs doing.");
+      case "messages":
+        return this._list((a.items || []).map((m) =>
+          h("li", {}, h("details", {},
+            h("summary", {}, m.read ? "" : h("b", {}, "NEW "), h("b", {}, this._date(m.date)), " ", m.sender || "Message"),
+            h("pre", {}, m.body || "")))), "No messages.");
       case "appointments":
         return [
           h("h3", {}, "Upcoming"),
@@ -101,8 +112,12 @@ class NhsRecordsPanel extends HTMLElement {
             h("ul", {}, a.past.map((m) => h("li", {}, m.name)))) : null,
         ];
       case "documents":
-        return this._list((a.items || []).slice(0, 30).map((d) =>
-          h("li", {}, h("b", {}, this._date(d.date)), " ", d.name, d.extension ? ` (${d.extension})` : "")), "No documents.");
+        return this._list((a.items || []).slice(0, 30).map((d) => {
+          const title = [h("b", {}, this._date(d.date)), " ", d.name];
+          if (d.text) return h("li", {}, h("details", {}, h("summary", {}, title), h("pre", {}, d.text)));
+          const why = d.kind === "pdf" || d.kind === "png" || d.kind === "jpg" || d.kind === "jpeg" ? " (a scan or image: can't be shown as text here)" : "";
+          return h("li", {}, title, why);
+        }), "No documents.");
       default:
         return null;
     }

@@ -20,7 +20,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry,
     c = entry.runtime_data
     async_add_entities([
         TestResultsSensor(c, entry), LatestTestResultSensor(c, entry), NextAppointmentSensor(c, entry),
-        PrescriptionsSensor(c, entry), MedicinesSensor(c, entry), DocumentsSensor(c, entry),
+        MessagesSensor(c, entry), ActionsSensor(c, entry), PrescriptionsSensor(c, entry), MedicinesSensor(c, entry),
+        DocumentsSensor(c, entry),
     ])
 
 
@@ -148,3 +149,33 @@ class DocumentsSensor(_ListSensor):
     @property
     def items(self) -> list[dict[str, Any]]:
         return self._data["documents"]
+
+
+class MessagesSensor(_Base):
+    """Messages from your GP surgery and hospitals. State is how many are unread."""
+
+    kind = "messages"
+
+    def __init__(self, c: NhsCoordinator, e: NhsConfigEntry) -> None:
+        super().__init__(c, e, "messages", "Unread messages", "mdi:email-outline")
+
+    @property
+    def native_value(self) -> int:
+        return sum(1 for m in self._data["messages"] if not m["read"])
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"kind": self.kind, "items": self._data["messages"], "updated": self._data["updated"]}
+
+
+class ActionsSensor(_ListSensor):
+    """Things that need doing; the same list as the to-do entity, handy for automations."""
+
+    kind = "actions"
+
+    def __init__(self, c: NhsCoordinator, e: NhsConfigEntry) -> None:
+        super().__init__(c, e, "actions", "Actions needed", "mdi:clipboard-alert-outline")
+
+    @property
+    def items(self) -> list[dict[str, Any]]:
+        return self._data["actions"]

@@ -15,7 +15,7 @@ from homeassistant.loader import async_get_integration
 from .const import DOMAIN
 from .coordinator import NhsCoordinator
 
-PLATFORMS = ["sensor", "calendar"]
+PLATFORMS = ["sensor", "calendar", "todo"]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 PANEL_PATH = "nhs-records"

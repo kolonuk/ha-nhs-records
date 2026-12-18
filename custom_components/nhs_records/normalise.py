@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from html.parser import HTMLParser
+from datetime import date, datetime, timedelta
 from typing import Any
 
 
@@ -12,13 +13,74 @@ def _date(value: Any) -> Any:
 
 def _appointment(a: dict[str, Any]) -> dict[str, Any]:
     return {"id": a.get("id"), "start": a.get("startTime"), "end": a.get("endTime"), "title": a.get("type"),
-            "session": a.get("sessionName"), "location": a.get("location")}
+            "session": a.get("sessionName"), "location": a.get("location"), "source": "gp", "status": None,
+            "action_required": False}
 
 
 def appointments(raw: dict[str, Any] | None) -> dict[str, list[dict[str, Any]]]:
     raw = raw or {}
     return {"upcoming": [_appointment(a) for a in raw.get("upcomingAppointments") or []],
             "past": [_appointment(a) for a in raw.get("pastAppointments") or []]}
+
+
+def _hospital_appointment(a: dict[str, Any]) -> dict[str, Any]:
+    return {"id": a.get("id"), "start": a.get("dateTime"), "end": None,
+            "title": a.get("specialty") or "Hospital appointment", "session": a.get("provider"),
+            "location": a.get("location"), "source": "hospital", "status": a.get("status"),
+            "action_required": bool(a.get("actionRequired"))}
+
+
+def hospital(raw: dict[str, Any] | None) -> dict[str, list[dict[str, Any]]]:
+    raw = raw or {}
+    return {"upcoming": [_hospital_appointment(a) for a in raw.get("upcomingAppointments") or []],
+            "past": [_hospital_appointment(a) for a in raw.get("historicalAppointments") or []],
+            "attachments": [{"id": a.get("id"), "type": a.get("type"), "status": a.get("status"),
+                             "description": a.get("description"), "date": a.get("startDateTime"),
+                             "organisation": a.get("organisation"), "action_required": bool(a.get("actionRequired"))}
+                            for a in raw.get("attachments") or []]}
+
+
+def merge_appointments(gp: dict[str, list[dict[str, Any]]], hosp: dict[str, list[dict[str, Any]]]) -> dict[str, list[dict[str, Any]]]:
+    key = lambda a: a.get("start") or ""  # noqa: E731
+    return {"upcoming": sorted(gp["upcoming"] + hosp["upcoming"], key=key),
+            "past": sorted(gp["past"] + hosp["past"], key=key, reverse=True)}
+
+
+def messages(raw: dict[str, Any] | None) -> list[dict[str, Any]]:
+    out = [{"id": m.get("id"), "sender": m.get("sender"), "date": m.get("sentTime"), "body": m.get("body"),
+            "read": bool(m.get("read")), "flagged": bool(m.get("flagged"))}
+           for m in (raw or {}).get("messages") or [] if not m.get("removed")]
+    return sorted(out, key=lambda m: m["date"] or "", reverse=True)
+
+
+def _day(value: str | None) -> date | None:
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).date() if value else None
+    except ValueError:
+        return None
+
+
+def actions(msgs: list[dict[str, Any]], hosp: dict[str, list[dict[str, Any]]], today: date,
+            rebook_days: int = 120) -> list[dict[str, Any]]:
+    """Things that need doing: cancelled hospital appointments to rebook, new documents, unread messages."""
+    items: list[dict[str, Any]] = []
+    booked = {a["title"] for a in hosp["upcoming"]}
+    for a in hosp["past"]:
+        when = _day(a["start"])
+        if (a.get("status") or "").lower() == "cancelled" and a["title"] not in booked and when \
+                and today - timedelta(days=rebook_days) <= when <= today:
+            items.append({"uid": f"rebook-{a['id']}", "summary": f"Rebook: {a['title']} (cancelled {when.day} {when:%b %Y})",
+                          "description": a.get("session") or None})
+    for a in hosp["attachments"]:
+        if a["action_required"] or (a.get("status") or "").lower() == "unread":
+            items.append({"uid": f"document-{a['id']}",
+                          "summary": f"New hospital {a.get('type') or 'document'}: {a.get('description') or a.get('type')}",
+                          "description": a.get("organisation") or None})
+    for m in msgs:
+        if not m["read"]:
+            items.append({"uid": f"message-{m['id']}", "summary": f"Read message from {m['sender']}",
+                          "description": (m["body"] or "")[:200] or None})
+    return items
 
 
 def courses(raw: dict[str, Any] | None) -> list[dict[str, Any]]:
