@@ -11,7 +11,7 @@ It signs in to the NHS App website with your own NHS login and reads your own re
 ## What you get
 
 - An **NHS** page in the Home Assistant sidebar, for each person you link. It shows what needs doing, GP and hospital appointments, messages, test results, letters and documents you can open and read, repeat prescriptions and current medicines.
-- A **to-do list** that fills itself: cancelled hospital appointments to rebook, new hospital documents, and unread messages.
+- A **to-do list** that fills itself: cancelled hospital appointments to rebook, new hospital documents, prescriptions to collect and unread messages. Tick an item to clear it: ticking a message marks it as read on the NHS App too, and ticking anything else just hides it.
 - A **health calendar** with appointments and test results. A GP appointment that has been cancelled (it's gone from your NHS App list but the surgery's reminder message is still there) shows as *Cancelled*, and gets a rebook item on the to-do list.
 - An optional **AI helper**: reads scanned letters, and writes a plain-English review of your record (see below).
 - Sensors you can use in automations:
@@ -21,7 +21,7 @@ It signs in to the NHS App website with your own NHS login and reads your own re
   | Test results | How many, with the list and result text |
   | Latest test result | The newest one |
   | Next appointment | When your next appointment is (GP or hospital) |
-  | Unread messages | How many, with all messages and their text |
+  | Unread messages | How many, with all messages and their text. A **Mark all messages as read** button and a `nhs_records.mark_message_read` service clear them |
   | Actions needed | How many things need doing |
   | Repeat prescriptions | Your repeat medicines |
   | Current medicines | What you're currently prescribed |
@@ -57,7 +57,9 @@ Open the integration, select Configure, and choose an **AI helper**: any AI task
 
 - Scanned letters and PDFs are read and turned into text, in the background, once each. A local model can take a few minutes a page.
 - A **Review with AI** button (on the NHS page, and as a button entity) writes a short plain-English review: what's new, what needs attention, and questions to ask your GP. It's a starting point for a conversation, not medical advice, and it can be wrong.
-- You can also pick other sensors (a watch, scales, a sleep machine) to include in that review.
+- You can also pick other sensors (a watch, scales, a sleep machine) to include in that review. For each one it sees today's value and the last few days, and is told when a value hasn't changed for days.
+
+The review has to fit the AI's context window. Ollama defaults to 8192 tokens, and a thinking model uses many of those before it answers, so the review is kept short and the prompt trimmed. If an answer comes back empty, the plugin asks once more; if your model still struggles, give it a larger context window.
 
 Anything the AI is given leaves Home Assistant if the AI is a cloud service, so a local one such as Ollama keeps it on your network. It is off unless you choose one.
 

@@ -106,3 +106,22 @@ def test_a_sensor_with_no_history_is_just_its_current_value():
 def test_ready_made_lines_can_be_passed_as_the_other_data():
     p = ai.build_review_prompt(DATA, today="2026-12-18", extra=["Sleep score: today 48, yesterday 70"])
     assert "- Sleep score: today 48, yesterday 70" in p
+
+
+def test_instructions_require_a_section_on_sleep_activity_and_weight_trends():
+    low = ai.INSTRUCTIONS.lower()
+    assert "sleep, activity and weight" in low and "last few days" in low and "has not changed for days" in low
+
+
+def test_a_long_list_of_sensors_is_trimmed_by_whole_lines_never_mid_line():
+    extra = [f"Sensor {i}: today 1234567, yesterday 7654321, 2 days ago 1111111" for i in range(80)]
+    p = ai.build_review_prompt(DATA, today="2026-12-18", extra=extra)
+    lines = [ln for ln in p.splitlines() if ln.startswith("- Sensor ")]
+    assert lines and all(ln.endswith("2 days ago 1111111") for ln in lines)
+    assert "..." in p  # and it says something was left out
+
+
+def test_the_whole_sensor_list_fits_when_it_is_a_normal_size():
+    extra = [f"Sensor {i}: today 48, yesterday 70, 2 days ago 55, 3 days ago 62" for i in range(28)]
+    p = ai.build_review_prompt(DATA, today="2026-12-18", extra=extra)
+    assert "- Sensor 27: today 48" in p

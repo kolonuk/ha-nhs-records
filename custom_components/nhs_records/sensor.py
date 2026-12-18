@@ -195,13 +195,16 @@ class AiReviewSensor(_Base):
         c = self.coordinator
         if not c.ai_entity:
             return "Off"
-        return "Working" if c.ai_busy else "Ready" if c.ai_review else "Not yet written"
+        if c.ai_busy:
+            return "Working"
+        return "Ready" if c.ai_review else "Failed" if c.ai_error else "Not yet written"
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         c = self.coordinator
         return {"kind": self.kind, "enabled": bool(c.ai_entity), "busy": c.ai_busy,
-                "text": (c.ai_review or {}).get("text"), "written": (c.ai_review or {}).get("updated")}
+                "text": (c.ai_review or {}).get("text"), "written": (c.ai_review or {}).get("updated"),
+                "error": c.ai_error}
 
 
 class _Measurement(_Base):

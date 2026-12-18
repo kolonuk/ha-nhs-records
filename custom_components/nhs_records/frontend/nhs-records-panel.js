@@ -101,6 +101,7 @@ class NhsRecordsPanel extends HTMLElement {
         press.addEventListener("click", () => this._hass.callService("button", "press", { entity_id: person.button }));
         return [
           a.text ? h("pre", { class: "review" }, a.text) : h("p", { class: "empty" }, "No review written yet."),
+          a.error ? h("div", { class: "updated" }, a.error) : null,
           a.written ? h("div", { class: "updated" }, `Written ${this._date(a.written, true)}. AI can make mistakes; it is not medical advice.`) : null,
           press,
         ];

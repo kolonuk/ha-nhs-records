@@ -53,6 +53,7 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ai_store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_ai")
         self.ai_review: dict[str, Any] | None = None
         self.ai_busy = False
+        self.ai_error: str | None = None
         self._ocr_queue: list[tuple[str, list[tuple[bytes, str]]]] = []
         self._ocr_task: asyncio.Task | None = None
         self._review_task: asyncio.Task | None = None
@@ -256,7 +257,8 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.async_update_listeners()
 
     async def async_load_state(self) -> None:
-        self.ai_review = (await self._ai_store.async_load() or {}).get("review")
+        review = (await self._ai_store.async_load() or {}).get("review")
+        self.ai_review = review if review and review.get("text") else None  # an empty answer is not a review
         self._dismissed = set((await self._state_store.async_load() or {}).get("dismissed", []))
 
     async def async_ai_review(self) -> None:
@@ -296,11 +298,24 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return out
 
     async def _review(self, prompt: str) -> None:
+        # Some local models (Ollama gemma4 with thinking on) sometimes return an empty answer with no error
+        # after a long reasoning pass, so ask again once before giving up. A good earlier review is never
+        # replaced by an empty one.
         try:
-            text = await ai.generate_text(self.hass, self.ai_entity, "NHS record review", f"{ai.INSTRUCTIONS}\n\n{prompt}")
-            self.ai_review = {"text": text, "updated": dt_util.utcnow().isoformat()}
-            await self._ai_store.async_save({"review": self.ai_review})
+            text = ""
+            for _attempt in range(2):
+                text = await ai.generate_text(self.hass, self.ai_entity, "NHS record review", f"{ai.INSTRUCTIONS}\n\n{prompt}")
+                if text:
+                    break
+            if text:
+                self.ai_review = {"text": text, "updated": dt_util.utcnow().isoformat()}
+                self.ai_error = None
+                await self._ai_store.async_save({"review": self.ai_review})
+            else:
+                self.ai_error = "The AI returned an empty answer twice. Try again."
+                _LOGGER.warning("The AI review came back empty twice")
         except Exception as err:  # noqa: BLE001
+            self.ai_error = f"The AI review failed: {err}"
             _LOGGER.warning("The AI review failed: %s", err)
         finally:
             self.ai_busy = False
