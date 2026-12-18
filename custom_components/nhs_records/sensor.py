@@ -10,7 +10,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from . import NhsConfigEntry
+from . import NhsConfigEntry, normalise
 from .const import DOMAIN
 from .coordinator import NhsCoordinator
 
@@ -104,7 +104,8 @@ class NextAppointmentSensor(_Base):
 
     @property
     def native_value(self):
-        times = [t for a in self._data["appointments"]["upcoming"] if (t := to_datetime(a["start"]))]
+        times = [t for a in self._data["appointments"]["upcoming"]
+                 if (a.get("status") or "").lower() != "cancelled" and (t := to_datetime(a["start"]))]
         return min(times) if times else None
 
     @property
@@ -132,12 +133,12 @@ class MedicinesSensor(_ListSensor):
 
     @property
     def items(self) -> list[dict[str, Any]]:
-        m = self._data["medications"]
-        return m["current"] + m["acute"]
+        """Repeat medicines and one-off courses prescribed in the last 30 days. Older courses have finished."""
+        return normalise.current_medicines(self._data["medications"], dt_util.now().date())
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {**super().extra_state_attributes, "past": self._data["medications"]["past"]}
+        return {**super().extra_state_attributes, "past": normalise.past_medicines(self._data["medications"], dt_util.now().date())}
 
 
 class DocumentsSensor(_ListSensor):

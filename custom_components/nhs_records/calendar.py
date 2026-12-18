@@ -29,8 +29,11 @@ def build_events(data: dict[str, Any]) -> list[CalendarEvent]:
         if not start:
             continue
         end = to_datetime(a["end"]) or start + timedelta(minutes=10)
-        events.append(CalendarEvent(start=start, end=end, summary=a["title"] or "Appointment",
-                                    location=a["location"], description=a["session"]))
+        cancelled = (a.get("status") or "").lower() == "cancelled"
+        summary = a["title"] or "Appointment"
+        note = "No longer in your NHS App appointments." if a.get("source") == "reminder" else a["session"]
+        events.append(CalendarEvent(start=start, end=end, summary=f"Cancelled: {summary}" if cancelled else summary,
+                                    location=a["location"], description=note))
     for r in data["test_results"]:
         parsed = dt_util.parse_datetime(r["date"]) if r["date"] else None
         if not parsed:

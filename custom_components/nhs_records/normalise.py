@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from html.parser import HTMLParser
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, tzinfo
 from typing import Any
 
 
@@ -60,25 +60,85 @@ def _day(value: str | None) -> date | None:
         return None
 
 
+_REMINDER = re.compile(r"booked for \w{3}\s+(\d{1,2})\s+(\w{3})\s+at\s+(\d{1,2}):(\d{2})\s*([ap]m)(?:\s+at\s+([^.\n]+))?", re.IGNORECASE)
+
+
+def _aware(value: str | None, tz: tzinfo) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00")) if value else None
+    except ValueError:
+        return None
+    return parsed if parsed is None or parsed.tzinfo else parsed.replace(tzinfo=tz)
+
+
+def reminders(msgs: list[dict[str, Any]], tz: tzinfo) -> list[dict[str, Any]]:
+    """Appointments mentioned by "this is a reminder of your appointment" messages (times are local)."""
+    out = []
+    for m in msgs:
+        found = _REMINDER.search(m.get("body") or "")
+        sent = _day(m.get("date"))
+        if not found or not sent:
+            continue
+        day, mon, hour, minute, ampm, where = found.groups()
+        try:
+            month = datetime.strptime(mon, "%b").month
+        except ValueError:
+            continue
+        year = sent.year + (1 if month < sent.month - 6 else 0)
+        hour24 = int(hour) % 12 + (12 if ampm.lower() == "pm" else 0)
+        out.append({"id": m["id"], "start": datetime(year, month, int(day), hour24, int(minute), tzinfo=tz),
+                    "location": (where or "").strip() or None})
+    return out
+
+
+def unlisted_appointments(rem: list[dict[str, Any]], appts: dict[str, list[dict[str, Any]]], tz: tzinfo) -> list[dict[str, Any]]:
+    """Reminders for appointments that are not in the NHS App's list. A cancelled appointment drops out of that
+    list, so these are shown as cancelled."""
+    listed = {a for x in appts["upcoming"] + appts["past"] if (a := _aware(x.get("start"), tz))}
+    listed_local = {a.astimezone(tz).replace(second=0, microsecond=0) for a in listed}
+    return [{"id": f"reminder-{r['id']}", "start": r["start"].isoformat(), "end": None, "title": "GP appointment",
+             "session": None, "location": r["location"], "source": "reminder", "status": "cancelled",
+             "action_required": False}
+            for r in rem if r["start"].astimezone(tz).replace(second=0, microsecond=0) not in listed_local]
+
+
+def with_unlisted(appts: dict[str, list[dict[str, Any]]], unlisted: list[dict[str, Any]], now: datetime) -> dict[str, list[dict[str, Any]]]:
+    upcoming, past = list(appts["upcoming"]), list(appts["past"])
+    for u in unlisted:
+        (upcoming if (_aware(u["start"], now.tzinfo) or now) >= now else past).append(u)
+    key = lambda a: a.get("start") or ""  # noqa: E731
+    return {"upcoming": sorted(upcoming, key=key), "past": sorted(past, key=key, reverse=True)}
+
+
 def actions(msgs: list[dict[str, Any]], hosp: dict[str, list[dict[str, Any]]], today: date,
-            courses: list[dict[str, Any]] | None = None, rebook_days: int = 120,
-            collect_days: int = 14) -> list[dict[str, Any]]:
+            medications: dict[str, list[dict[str, Any]]] | None = None, unlisted: list[dict[str, Any]] | None = None,
+            rebook_days: int = 120, collect_days: int = 14) -> list[dict[str, Any]]:
     """Things that need doing: prescriptions to collect, cancelled appointments to rebook, new documents,
     unread messages."""
     items: list[dict[str, Any]] = []
-    for c in courses or []:
-        issued = _day(c.get("last_issued"))
-        if (c.get("status") or "").lower() == "issued" and issued and today - timedelta(days=collect_days) <= issued <= today:
-            items.append({"uid": f"collect-{c['id']}",
-                          "summary": f"Collect prescription: {c['name']} (issued {issued.day} {issued:%b %Y})",
-                          "description": None})
-    booked = {a["title"] for a in hosp["upcoming"]}
+    meds = (medications or {}).get("current", []) + (medications or {}).get("acute", [])
+    for m in sorted(meds, key=lambda m: m["date"] or "", reverse=True):
+        issued = _day(m.get("date"))
+        if issued and today - timedelta(days=collect_days) <= issued <= today:
+            name = short_name(m["name"])
+            items.append({"uid": f"collect-{issued.isoformat()}-{name.lower()}",
+                          "summary": f"Collect prescription: {name} (issued {issued.day} {issued:%b %Y})", "description": None})
+    everything = hosp["upcoming"] + hosp["past"]
     for a in hosp["past"]:
         when = _day(a["start"])
-        if (a.get("status") or "").lower() == "cancelled" and a["title"] not in booked and when \
-                and today - timedelta(days=rebook_days) <= when <= today:
+        if (a.get("status") or "").lower() != "cancelled" or not when or not today - timedelta(days=rebook_days) <= when <= today:
+            continue
+        rebooked = any(o["title"] == a["title"] and (o.get("status") or "").lower() != "cancelled"
+                       and (_day(o["start"]) or date.min) > when for o in everything)
+        if not rebooked:
             items.append({"uid": f"rebook-{a['id']}", "summary": f"Rebook: {a['title']} (cancelled {when.day} {when:%b %Y})",
                           "description": a.get("session") or None})
+    for u in unlisted or []:
+        start = _aware(u["start"], timezone_utc())
+        if start and start.date() >= today and u.get("status") == "cancelled":
+            items.append({"uid": f"rebook-{u['id']}",
+                          "summary": f"Rebook: {u['title']} on {start:%a} {start.day} {start:%b} at {start:%H:%M} "
+                                     "(no longer in your NHS App appointments)", "description": u.get("location")})
     for a in hosp["attachments"]:
         if a["action_required"] or (a.get("status") or "").lower() == "unread":
             items.append({"uid": f"document-{a['id']}",
@@ -89,6 +149,11 @@ def actions(msgs: list[dict[str, Any]], hosp: dict[str, list[dict[str, Any]]], t
             items.append({"uid": f"message-{m['id']}", "summary": f"Read message from {m['sender']}",
                           "description": (m["body"] or "")[:200] or None})
     return items
+
+
+def timezone_utc() -> tzinfo:
+    from datetime import timezone
+    return timezone.utc
 
 
 _ISSUED_ON = re.compile(r"Last Issued:\s*(\d{1,2} [A-Za-z]{3} \d{4})")
@@ -115,18 +180,42 @@ def courses(raw: dict[str, Any] | None) -> list[dict[str, Any]]:
     return out
 
 
-def _medication(m: dict[str, Any]) -> dict[str, Any]:
+def _medication(m: dict[str, Any], kind: str) -> dict[str, Any]:
     items = m.get("lineItems") or []
     first = items[0] if items else {}
     return {"date": _date(m.get("date")), "name": first.get("text") or "Medicine",
-            "details": [i.get("text") for i in first.get("lineItems") or [] if i.get("text")]}
+            "details": [i.get("text") for i in first.get("lineItems") or [] if i.get("text")], "type": kind}
 
 
 def medications(raw: dict[str, Any] | None) -> dict[str, list[dict[str, Any]]]:
+    """repeat (long-term) medicines, one-off courses and stopped repeats. Every date is when it was prescribed."""
     raw = raw or {}
-    return {"current": [_medication(m) for m in raw.get("currentRepeatMedications") or []],
-            "acute": [_medication(m) for m in raw.get("acuteMedications") or []],
-            "past": [_medication(m) for m in raw.get("discontinuedRepeatMedications") or []]}
+    return {"current": [_medication(m, "repeat") for m in raw.get("currentRepeatMedications") or []],
+            "acute": [_medication(m, "course") for m in raw.get("acuteMedications") or []],
+            "past": [_medication(m, "stopped") for m in raw.get("discontinuedRepeatMedications") or []]}
+
+
+RECENT_COURSE_DAYS = 30
+
+
+def _is_recent(m: dict[str, Any], today: date, days: int) -> bool:
+    d = _day(m.get("date"))
+    return bool(d and today - timedelta(days=days) <= d <= today)
+
+
+def current_medicines(meds: dict[str, list[dict[str, Any]]], today: date, recent_days: int = RECENT_COURSE_DAYS) -> list[dict[str, Any]]:
+    """Repeat medicines plus one-off courses prescribed recently. Older one-off courses have finished."""
+    recent = [m for m in meds["acute"] if _is_recent(m, today, recent_days)]
+    return sorted(meds["current"] + recent, key=lambda m: m["date"] or "", reverse=True)
+
+
+def past_medicines(meds: dict[str, list[dict[str, Any]]], today: date, recent_days: int = RECENT_COURSE_DAYS) -> list[dict[str, Any]]:
+    old = [m for m in meds["acute"] if not _is_recent(m, today, recent_days)]
+    return sorted(old + meds["past"], key=lambda m: m["date"] or "", reverse=True)
+
+
+def short_name(text: str | None) -> str:
+    return (text or "").split(" - ")[0].strip()
 
 
 def documents(raw: list[dict[str, Any]] | None) -> list[dict[str, Any]]:

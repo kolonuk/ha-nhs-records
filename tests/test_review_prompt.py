@@ -2,7 +2,10 @@ from custom_components.nhs_records import ai
 
 DATA = {
     "test_results": [{"date": "2026-12-14T00:00:00Z", "description": "Pathology - TSH", "detail": "Result: Satisfactory\nSerum TSH level 0.68 mu/L [0.38 - 5.33]"}],
-    "medications": {"current": [{"name": "Medicine A 10mg", "details": ["ONE a day"]}], "acute": [], "past": []},
+    "medications": {"current": [{"date": "2026-11-24T00:00:00+00:00", "name": "Medicine A 10mg", "details": ["ONE a day"], "type": "repeat"}],
+                    "acute": [{"date": "2026-12-16T00:00:00+00:00", "name": "Course B 200mg", "details": [], "type": "course"},
+                              {"date": "2026-06-24T00:00:00+00:00", "name": "Old Antibiotic 250mg", "details": [], "type": "course"}],
+                    "past": []},
     "courses": [{"name": "Medicine A 10mg", "status": "Issued", "last_issued": "2026-11-24"}],
     "appointments": {"upcoming": [{"start": "2027-01-05T09:30:00", "title": "Dr A - Review", "status": None}], "past": [{"start": "2026-12-14T12:05:00", "title": "Nurse - Blood test", "status": None}]},
     "actions": [{"summary": "Read message from GP SURGERY"}],
@@ -53,3 +56,22 @@ def test_other_sensors_survive_the_length_cap_even_with_a_huge_record():
     p = ai.build_review_prompt(huge, today="2026-12-18", extra=[("Resting heart rate", "74", "bpm")])
     assert len(p) <= ai.MAX_PROMPT_CHARS
     assert "Resting heart rate: 74 bpm" in p and "Medicine A 10mg" in p and "Dr A - Review" in p
+
+
+def test_medicines_are_separated_by_kind_and_show_their_issue_dates():
+    p = ai.build_review_prompt(DATA, today="2026-12-18")
+    assert "REPEAT MEDICINES" in p and "Medicine A 10mg" in p and "2026-11-24" in p
+    assert "RECENT ONE-OFF COURSES" in p and "Course B 200mg" in p and "2026-12-16" in p
+    older = p[p.index("OLDER ONE-OFF COURSES"):]
+    assert "Old Antibiotic 250mg" in older and "Course B 200mg" not in older and "2026-06-24" in older
+    assert "CURRENT MEDICINES" not in p
+
+
+def test_instructions_stop_the_ai_assuming_old_courses_are_still_being_taken():
+    low = ai.INSTRUCTIONS.lower()
+    assert "issue date" in low and "not when" in low and "finished" in low
+
+
+def test_cancelled_appointments_are_labelled_in_the_prompt():
+    d = {**DATA, "appointments": {"upcoming": [{"start": "2026-12-18T09:35:00+00:00", "title": "GP appointment", "status": "cancelled"}], "past": []}}
+    assert "GP appointment (cancelled)" in ai.build_review_prompt(d, today="2026-12-18")

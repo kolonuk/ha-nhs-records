@@ -111,17 +111,24 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         hospital = await self._optional(client.hospital, normalise.hospital, prev.get("hospital", _NO_HOSPITAL))
         messages = await self._optional(client.messages, normalise.messages, prev.get("messages", []))
         courses = await self._optional(client.courses, normalise.courses, prev.get("courses", []))
+        medications = normalise.medications((record.get("medications") or {}).get("data"))
+        # A cancelled appointment drops out of the NHS App's list but the surgery's reminder message remains.
+        tz = dt_util.get_default_time_zone()
+        listed = normalise.merge_appointments(gp, hospital)
+        unlisted = normalise.unlisted_appointments(normalise.reminders(messages, tz), listed, tz)
+        appointments = normalise.with_unlisted(listed, unlisted, dt_util.now())
         return {
             "test_results": await self._results(client, record.get("testResults", {}).get("data", [])),
-            "medications": normalise.medications((record.get("medications") or {}).get("data")),
+            "medications": medications,
             "measurements": normalise.measurements(record),
             "documents": await self._documents(client, normalise.documents((record.get("documents") or {}).get("data"))),
             "gp_appointments": gp,
             "hospital": hospital,
-            "appointments": normalise.merge_appointments(gp, hospital),
+            "appointments": appointments,
             "courses": courses,
             "messages": messages,
-            "actions": normalise.actions(messages, hospital, today=dt_util.now().date(), courses=courses),
+            "actions": normalise.actions(messages, hospital, today=dt_util.now().date(), medications=medications,
+                                         unlisted=unlisted),
             "updated": dt_util.utcnow().isoformat(),
         }
 

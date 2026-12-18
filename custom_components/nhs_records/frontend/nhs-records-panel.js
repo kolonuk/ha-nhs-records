@@ -77,7 +77,8 @@ class NhsRecordsPanel extends HTMLElement {
   }
 
   _appointment(a) {
-    const note = a.status && a.status !== "fulfilled" && a.status !== "booked" ? ` [${a.status}]` : "";
+    const note = a.source === "reminder" ? " [cancelled: no longer in your NHS App appointments]"
+      : a.status && a.status !== "fulfilled" && a.status !== "booked" ? ` [${a.status}]` : "";
     const where = [a.session && a.source === "hospital" ? a.session : null, a.location].filter(Boolean).join(", ");
     return h("li", {}, h("b", {}, this._date(a.start, true)), " ", a.title || "Appointment", where ? ` (${where})` : "", note);
   }
@@ -129,9 +130,10 @@ class NhsRecordsPanel extends HTMLElement {
             c.details ? ` - ${c.details}` : "", c.next_issue ? ` (next issue ${this._date(c.next_issue)})` : "")), "No repeat prescriptions.");
       case "medicines":
         return [
-          this._list((a.items || []).map((m) => h("li", {}, m.name, (m.details || []).length ? ` - ${m.details.join(", ")}` : "")), "No current medicines."),
-          (a.past || []).length ? h("details", {}, h("summary", {}, `Past medicines (${a.past.length})`),
-            h("ul", {}, a.past.map((m) => h("li", {}, m.name)))) : null,
+          this._list((a.items || []).map((m) => h("li", {}, m.name, (m.details || []).length ? ` - ${m.details.join(", ")}` : "",
+            h("span", { class: "updated" }, ` (${m.type === "course" ? "one-off course" : "repeat"}, prescribed ${this._date(m.date)})`))), "No current medicines."),
+          (a.past || []).length ? h("details", {}, h("summary", {}, `Finished or stopped medicines (${a.past.length})`),
+            h("ul", {}, a.past.map((m) => h("li", {}, m.name, h("span", { class: "updated" }, ` (prescribed ${this._date(m.date)})`))))) : null,
         ];
       case "documents":
         return this._list((a.items || []).slice(0, 30).map((d) => {

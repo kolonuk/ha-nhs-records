@@ -6,19 +6,26 @@ entity is chosen in the integration's options, because it sends health informati
 from __future__ import annotations
 
 import uuid
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 
+from . import normalise
+
 MAX_PROMPT_CHARS = 14000
+_NO_LABEL = {"fulfilled", "booked", ""}
 OCR_INSTRUCTIONS = "Transcribe all the text in this image exactly as written. Output only the text, nothing else."
 INSTRUCTIONS = (
     "You are helping a person understand their own NHS health record. Using only the information given, write a "
     "short plain-English review: what is new or recent, anything that needs attention or action, and two or three "
     "sensible questions they could ask their GP. Do not diagnose. Do not invent results or facts that are not "
-    "given. If something is unclear, say so. Use short paragraphs and bullet points, no headings longer than a few "
-    "words. End with the sentence: This is not medical advice."
+    "given. If something is unclear, say so. A medicine's issue date is when it was prescribed, not when it was "
+    "collected or taken. Treat one-off courses as finished unless they are listed as recent, and say you are unsure "
+    "whether a recent course has been collected. Only call an appointment cancelled if the data says cancelled. "
+    "Use short paragraphs and bullet points, no headings longer than a few words. End with the sentence: This is "
+    "not medical advice."
 )
 
 
@@ -47,15 +54,20 @@ def build_review_prompt(data: dict[str, Any], today: str, extra: list[tuple[str,
     if extra:
         out += _section("OTHER HEALTH DATA FROM HOME ASSISTANT (watch, scales, sleep machine):",
                         [f"- {name}: {state} {unit}".rstrip() for name, state, unit in extra], 2000)
-    meds = data.get("medications", {})
-    out += _section("CURRENT MEDICINES:", [f"- {x['name']} {'; '.join(x.get('details') or [])}"
-                                           for x in meds.get("current", []) + meds.get("acute", [])], 1200)
+    meds = data.get("medications", {"current": [], "acute": [], "past": []})
+    day = date.fromisoformat(today)
+    line = lambda m: f"- {m['name']} (issued {(m.get('date') or '')[:10]})"  # noqa: E731
+    out += _section("REPEAT MEDICINES (long-term; the date is when last prescribed):", [line(m) for m in meds["current"]], 1200)
+    out += _section("RECENT ONE-OFF COURSES (prescribed in the last 30 days; may not have been collected yet):",
+                    [line(m) for m in normalise.current_medicines({**meds, "current": []}, day)], 800)
+    out += _section("OLDER ONE-OFF COURSES (finished; do not treat as current):",
+                    [line(m) for m in normalise.past_medicines(meds, day)], 800)
     out += _section("REPEAT PRESCRIPTIONS:", [f"- {c['name']} (status {c.get('status')}, last issued {c.get('last_issued')})"
                                                for c in data.get("courses", [])], 800)
     appts = data.get("appointments", {"upcoming": [], "past": []})
-    out += _section("UPCOMING APPOINTMENTS:", [f"- {a['start']} {a['title']}" for a in appts["upcoming"]], 600)
-    out += _section("RECENT APPOINTMENTS:", [f"- {a['start']} {a['title']} {a.get('status') or ''}".rstrip()
-                                             for a in appts["past"][:6]], 700)
+    label = lambda a: f" ({a['status']})" if (a.get("status") or "").lower() not in _NO_LABEL else ""  # noqa: E731
+    out += _section("UPCOMING APPOINTMENTS:", [f"- {a['start']} {a['title']}{label(a)}" for a in appts["upcoming"]], 700)
+    out += _section("RECENT APPOINTMENTS:", [f"- {a['start']} {a['title']}{label(a)}" for a in appts["past"][:8]], 900)
     out += _section("THINGS THAT NEED DOING:", [f"- {a['summary']}" for a in data.get("actions", [])], 800)
     out += _section("TEST RESULTS (newest first):",
                     [f"- {(r.get('date') or '')[:10]} {r.get('description')}: {_clip(r.get('detail'), 600)}"
