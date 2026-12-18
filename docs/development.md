@@ -11,7 +11,7 @@ Anything that talks to the NHS is checked against the real service instead. `tes
 ## Layout
 
 - `custom_components/nhs_records/nhs_client.py`: the NHS login and API calls, plain `aiohttp`.
-- `normalise.py`: reshapes responses into flat lists.
+- `normalise.py`: reshapes responses into flat lists and works out the to-do items. `documents.py`: reads HTML, RTF and Word `.doc` files with the standard library; files are identified by their first bytes because the NHS's own file type label is unreliable.
 - `coordinator.py`: the refresh. `sensor.py`, `calendar.py`: the entities. `config_flow.py`: setup, re-authentication, options.
 - `frontend/nhs-records-panel.js`: the sidebar page, plain JavaScript, reads the sensors.
 
@@ -21,7 +21,7 @@ Anything that talks to the NHS is checked against the real service instead. `tes
 2. `POST api.login.nhs.uk/login/user-sign-in` with the email and password. If the `remember_my_device` cookie is valid the reply is `AUTHENTICATED` with a redirect that yields the code. Otherwise it is `VERIFIED` and a text message code is needed (`login/trigger-otp`, `login/otp`, `login/remember-my-device`, then `auth.login.nhs.uk/authcode`).
 3. `POST api.nhsapp.service.nhs.uk/v1/session` swaps the code for an NHS App session.
 4. The GP record needs a second silent round trip (`asserted-login-identity`, an authorize call with `prompt=none`, `gp-session-on-demand`).
-5. Data: `my-record`, `test-result`, `patient/appointments`, `patient/courses`.
+5. Data: `my-record`, `test-result`, `patient/appointments`, `patient/courses`, `v2/api/users/me/messages` (full text in the list, so a message is never opened and never marked read), hospital appointments from `secondarycareadapterapi.nhsapp.service.nhs.uk/v1/SecondaryCare/summary/`, and documents (`POST v1/documents/<id>` then `/download`). Messages and the hospital service also want the session's `accessToken` as a Bearer header.
 
 The `remember_my_device` cookie is single use: every trusted sign-in returns a new one and the old one stops working, so the new value is stored immediately. The NHS App session idles out after 10 minutes, so every refresh signs in afresh. A background refresh passes `send_code=False` so it can never text anyone.
 

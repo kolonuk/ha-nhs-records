@@ -10,19 +10,23 @@ It signs in to the NHS App website with your own NHS login and reads your own re
 
 ## What you get
 
-- An **NHS** page in the Home Assistant sidebar with everything below, for each person you link.
-- Sensors for each person:
+- An **NHS** page in the Home Assistant sidebar, for each person you link. It shows what needs doing, GP and hospital appointments, messages, test results, letters and documents you can open and read, repeat prescriptions and current medicines.
+- A **to-do list** that fills itself: cancelled hospital appointments to rebook, new hospital documents, and unread messages.
+- A **health calendar** with appointments and test results.
+- Sensors you can use in automations:
 
   | Sensor | Shows |
   | --- | --- |
   | Test results | How many, with the list and result text |
   | Latest test result | The newest one |
-  | Next appointment | When your next GP appointment is |
-  | Repeat prescriptions | Your repeat medicines and when they're next due |
+  | Next appointment | When your next appointment is (GP or hospital) |
+  | Unread messages | How many, with all messages and their text |
+  | Actions needed | How many things need doing |
+  | Repeat prescriptions | Your repeat medicines |
   | Current medicines | What you're currently prescribed |
-  | Documents | Letters and documents on your record |
+  | Documents | Letters and documents, with their text where it can be read |
 
-- A **health calendar** for each person with appointments and test results in Home Assistant's calendar.
+Letters and documents are read as text when they're web pages, Word files or RTF. PDFs and scanned images can't be read without OCR software, so those are listed but not shown.
 
 Several people can be linked, each to their own Home Assistant person.
 
@@ -51,7 +55,7 @@ It refreshes once a day. To change that, open the integration and select Configu
 
 ## Privacy
 
-Your NHS password, a device token and your record are stored by Home Assistant, which doesn't encrypt its storage, so look after your backups. Anyone who can log in to your Home Assistant can see the NHS page and sensors. Nothing is sent anywhere except to NHS servers.
+Your NHS password, a device token and your record (including the text of your letters and documents) are stored by Home Assistant, which doesn't encrypt its storage, so look after your backups. Anyone who can log in to your Home Assistant can see the NHS page and sensors. Nothing is sent anywhere except to NHS servers.
 
 ## Developers
 
