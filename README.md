@@ -12,7 +12,7 @@ It signs in to the NHS App website with your own NHS login and reads your own re
 
 - An **NHS** page in the Home Assistant sidebar, for each person you link. It shows what needs doing, GP and hospital appointments, messages, test results, letters and documents you can open and read, repeat prescriptions and current medicines.
 - A **to-do list** that fills itself: cancelled hospital appointments to rebook, new hospital documents, and unread messages.
-- A **health calendar** with appointments and test results.
+- A **health calendar** with appointments and test results. A GP appointment that has been cancelled (it's gone from your NHS App list but the surgery's reminder message is still there) shows as *Cancelled*, and gets a rebook item on the to-do list.
 - An optional **AI helper**: reads scanned letters, and writes a plain-English review of your record (see below).
 - Sensors you can use in automations:
 
@@ -31,7 +31,7 @@ It signs in to the NHS App website with your own NHS login and reads your own re
 
 Letters and documents are read as text when they're web pages, Word files or RTF. PDFs and scanned images need the AI helper (below); without it they're listed but not shown.
 
-Repeat prescriptions show their status, and a prescription that was issued in the last two weeks appears on the to-do list as something to collect.
+Every medicine shows when it was prescribed. Repeat medicines are current; a one-off course counts as current for 30 days and is then listed as finished. Anything prescribed in the last two weeks appears on the to-do list as something to collect (the NHS App doesn't say whether it has been collected).
 
 Several people can be linked, each to their own Home Assistant person.
 
