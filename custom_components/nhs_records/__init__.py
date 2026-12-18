@@ -15,7 +15,7 @@ from homeassistant.loader import async_get_integration
 from .const import DOMAIN
 from .coordinator import NhsCoordinator
 
-PLATFORMS = ["sensor", "calendar", "todo"]
+PLATFORMS = ["sensor", "calendar", "todo", "button"]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 PANEL_PATH = "nhs-records"
@@ -45,6 +45,7 @@ async def _ensure_panel(hass: HomeAssistant) -> None:
 async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry) -> bool:
     coordinator = NhsCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
+    await coordinator.async_load_ai_review()
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await _ensure_panel(hass)

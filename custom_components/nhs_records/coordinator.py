@@ -1,6 +1,7 @@
 """Daily refresh of one person's NHS record."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import timedelta
 from typing import Any
@@ -14,9 +15,12 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from . import ai
 from . import documents as docs
 from . import normalise
-from .const import CONF_DEVICE, CONF_EMAIL, CONF_INTERVAL_HOURS, CONF_PASSWORD, DEFAULT_INTERVAL_HOURS, DOMAIN
+from .const import (
+    CONF_AI_ENTITY, CONF_DEVICE, CONF_EMAIL, CONF_INTERVAL_HOURS, CONF_PASSWORD, DEFAULT_INTERVAL_HOURS, DOMAIN,
+)
 from .nhs_client import (
     NhsAuthExpired, NhsBadCredentials, NhsClient, NhsError, NhsNeedsCode, NhsRateLimited, new_client,
 )
@@ -24,7 +28,9 @@ from .nhs_client import (
 _LOGGER = logging.getLogger(__name__)
 MAX_RESULTS = 50
 MAX_DOCUMENT_FETCHES = 25  # per refresh; the rest are picked up on the next one
-IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff"}  # can't be read as text, so never downloaded
+IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff"}  # only downloaded when an AI can read them
+SCAN_KINDS = {"pdf", "png", "jpg", "jpeg"}
+MAX_OCR_TRIES = 2
 _NO_GP = {"upcoming": [], "past": []}
 _NO_HOSPITAL = {"upcoming": [], "past": [], "attachments": []}
 
@@ -44,6 +50,16 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._details: dict[str, str] | None = None
         self._doc_store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_documents")
         self._doc_cache: dict[str, Any] | None = None
+        self._ai_store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_ai")
+        self.ai_review: dict[str, Any] | None = None
+        self.ai_busy = False
+        self._ocr_queue: list[tuple[str, list[tuple[bytes, str]]]] = []
+        self._ocr_task: asyncio.Task | None = None
+        self._review_task: asyncio.Task | None = None
+
+    @property
+    def ai_entity(self) -> str | None:
+        return self._entry.options.get(CONF_AI_ENTITY) or None
 
     def _remember_device(self, client: NhsClient) -> None:
         """NHS rotates the device cookie on every trusted login and the old one stops working,
@@ -72,7 +88,9 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise UpdateFailed("NHS login is limiting requests; will retry at the next refresh") from err
             finally:
                 self._remember_device(client)
-            return await self._fetch(client)
+            data = await self._fetch(client)
+            self._start_background_work()
+            return data
         except (aiohttp.ClientError, NhsError) as err:
             raise UpdateFailed(f"NHS refresh failed: {err}") from err
         finally:
@@ -92,6 +110,7 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         gp = await self._optional(client.appointments, normalise.appointments, prev.get("gp_appointments", _NO_GP))
         hospital = await self._optional(client.hospital, normalise.hospital, prev.get("hospital", _NO_HOSPITAL))
         messages = await self._optional(client.messages, normalise.messages, prev.get("messages", []))
+        courses = await self._optional(client.courses, normalise.courses, prev.get("courses", []))
         return {
             "test_results": await self._results(client, record.get("testResults", {}).get("data", [])),
             "medications": normalise.medications((record.get("medications") or {}).get("data")),
@@ -99,9 +118,9 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "gp_appointments": gp,
             "hospital": hospital,
             "appointments": normalise.merge_appointments(gp, hospital),
-            "courses": await self._optional(client.courses, normalise.courses, prev.get("courses", [])),
+            "courses": courses,
             "messages": messages,
-            "actions": normalise.actions(messages, hospital, today=dt_util.now().date()),
+            "actions": normalise.actions(messages, hospital, today=dt_util.now().date(), courses=courses),
             "updated": dt_util.utcnow().isoformat(),
         }
 
@@ -114,7 +133,7 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for d in items:
             did = d["id"]
             if did not in self._doc_cache and fetched < MAX_DOCUMENT_FETCHES and did:
-                if (d["extension"] or "").lower() in IMAGE_EXTENSIONS:
+                if (d["extension"] or "").lower() in IMAGE_EXTENSIONS and not self.ai_entity:
                     self._doc_cache[did], changed = {"text": None, "kind": (d["extension"] or "").lower()}, True
                 else:
                     try:
@@ -124,15 +143,84 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         data = await client.download_document(did, kind, label)
                         self._doc_cache[did] = {"text": docs.extract_text(data), "kind": docs.sniff(data)}
                         changed = True
+                        self._queue_scan(did, data)
                     except NhsAuthExpired:
                         raise
                     except Exception:  # noqa: BLE001 - one unreadable document must not lose the whole refresh
                         _LOGGER.debug("could not read a document; will retry next refresh")
             cached = self._doc_cache.get(did, {})
-            out.append({**d, "text": cached.get("text"), "kind": cached.get("kind")})
+            if (self.ai_entity and not cached.get("text") and cached.get("kind") in SCAN_KINDS
+                    and cached.get("ocr_tries", 0) < MAX_OCR_TRIES and fetched < MAX_DOCUMENT_FETCHES
+                    and not any(q[0] == did for q in self._ocr_queue)):
+                try:
+                    fetched += 1
+                    kind = await client.document_type(did, d["extension"])
+                    label = f"{d['type'] or 'Document'} added on {_long_date(d['date'])}"
+                    self._queue_scan(did, await client.download_document(did, kind, label))
+                except NhsAuthExpired:
+                    raise
+                except Exception:  # noqa: BLE001
+                    _LOGGER.debug("could not download a scan for reading; will retry next refresh")
+            out.append({**d, "text": cached.get("text"), "kind": cached.get("kind"), "ocr": bool(cached.get("ocr"))})
         if changed:
             await self._doc_store.async_save(self._doc_cache)
         return out
+
+    def _queue_scan(self, did: str, data: bytes) -> None:
+        """Keep the pictures of a scanned document so an AI can read them later without another NHS login."""
+        if not self.ai_entity or docs.sniff(data) not in SCAN_KINDS:
+            return
+        kind = docs.sniff(data)
+        images = docs.pdf_page_images(data) if kind == "pdf" else [(data, "image/png" if kind == "png" else "image/jpeg")]
+        if images and not any(q[0] == did for q in self._ocr_queue):
+            self._ocr_queue.append((did, images))
+
+    def _start_background_work(self) -> None:
+        if self._ocr_queue and (self._ocr_task is None or self._ocr_task.done()):
+            self._ocr_task = self.hass.async_create_background_task(self._ocr_worker(), f"{DOMAIN}_ocr")
+
+    async def _ocr_worker(self) -> None:
+        """Read queued scans one at a time. It is slow (minutes per page on a local model), so it never blocks
+        a refresh, and each document is read once and the text kept."""
+        while self._ocr_queue and self.ai_entity:
+            did, images = self._ocr_queue.pop(0)
+            entry = self._doc_cache.setdefault(did, {"text": None, "kind": None})
+            try:
+                pages = [await ai.ocr_image(self.hass, self.ai_entity, image, mime) for image, mime in images]
+                text = "\n\n".join(p for p in pages if p).strip()
+                entry.update({"text": text or None, "ocr": bool(text)})
+            except Exception as err:  # noqa: BLE001 - AI backends fail in many ways; retry later, a couple of times
+                _LOGGER.warning("Could not read a scanned document with the AI: %s", err)
+                entry["ocr_tries"] = entry.get("ocr_tries", 0) + 1
+            await self._doc_store.async_save(self._doc_cache)
+            if self.data:
+                self.data["documents"] = [{**d, "text": self._doc_cache.get(d["id"], {}).get("text"),
+                                           "ocr": bool(self._doc_cache.get(d["id"], {}).get("ocr"))}
+                                          for d in self.data["documents"]]
+                self.async_update_listeners()
+
+    async def async_load_ai_review(self) -> None:
+        self.ai_review = (await self._ai_store.async_load() or {}).get("review")
+
+    async def async_ai_review(self) -> None:
+        """Ask the chosen AI for a plain-English review of the record (runs in the background)."""
+        if not self.ai_entity or not self.data or self.ai_busy:
+            return
+        self.ai_busy = True
+        self.async_update_listeners()
+        prompt = ai.build_review_prompt(self.data, today=dt_util.now().date().isoformat())
+        self._review_task = self.hass.async_create_background_task(self._review(prompt), f"{DOMAIN}_review")
+
+    async def _review(self, prompt: str) -> None:
+        try:
+            text = await ai.generate_text(self.hass, self.ai_entity, "NHS record review", f"{ai.INSTRUCTIONS}\n\n{prompt}")
+            self.ai_review = {"text": text, "updated": dt_util.utcnow().isoformat()}
+            await self._ai_store.async_save({"review": self.ai_review})
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("The AI review failed: %s", err)
+        finally:
+            self.ai_busy = False
+            self.async_update_listeners()
 
     async def _results(self, client: NhsClient, raw: list[dict]) -> list[dict]:
         """Normalise results, newest first, attaching cached detail text (fetched once per id)."""

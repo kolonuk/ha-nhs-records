@@ -20,7 +20,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry,
     c = entry.runtime_data
     async_add_entities([
         TestResultsSensor(c, entry), LatestTestResultSensor(c, entry), NextAppointmentSensor(c, entry),
-        MessagesSensor(c, entry), ActionsSensor(c, entry), PrescriptionsSensor(c, entry), MedicinesSensor(c, entry),
+        MessagesSensor(c, entry), ActionsSensor(c, entry), AiReviewSensor(c, entry), PrescriptionsSensor(c, entry), MedicinesSensor(c, entry),
         DocumentsSensor(c, entry),
     ])
 
@@ -35,7 +35,7 @@ def to_datetime(value: str | None):
 
 class _Base(CoordinatorEntity[NhsCoordinator], SensorEntity):
     _attr_has_entity_name = True
-    _unrecorded_attributes = frozenset({"items", "upcoming", "past", "detail"})
+    _unrecorded_attributes = frozenset({"items", "upcoming", "past", "detail", "text"})
     kind = ""
 
     def __init__(self, coordinator: NhsCoordinator, entry: NhsConfigEntry, key: str, name: str, icon: str) -> None:
@@ -179,3 +179,25 @@ class ActionsSensor(_ListSensor):
     @property
     def items(self) -> list[dict[str, Any]]:
         return self._data["actions"]
+
+
+class AiReviewSensor(_Base):
+    """The AI's plain-English review of the record. The text is in the `text` attribute."""
+
+    kind = "ai_review"
+
+    def __init__(self, c: NhsCoordinator, e: NhsConfigEntry) -> None:
+        super().__init__(c, e, "ai_review", "AI review", "mdi:robot-outline")
+
+    @property
+    def native_value(self) -> str:
+        c = self.coordinator
+        if not c.ai_entity:
+            return "Off"
+        return "Working" if c.ai_busy else "Ready" if c.ai_review else "Not yet written"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        c = self.coordinator
+        return {"kind": self.kind, "enabled": bool(c.ai_entity), "busy": c.ai_busy,
+                "text": (c.ai_review or {}).get("text"), "written": (c.ai_review or {}).get("updated")}

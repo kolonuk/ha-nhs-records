@@ -14,7 +14,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
-    CONF_DEVICE, CONF_EMAIL, CONF_INTERVAL_HOURS, CONF_PASSWORD, CONF_PERSON,
+    CONF_AI_ENTITY, CONF_DEVICE, CONF_EMAIL, CONF_INTERVAL_HOURS, CONF_PASSWORD, CONF_PERSON,
     DEFAULT_INTERVAL_HOURS, DOMAIN, MAX_INTERVAL_HOURS, MIN_INTERVAL_HOURS,
 )
 from .nhs_client import NhsBadCode, NhsBadCredentials, NhsClient, NhsError, NhsRateLimited, new_client
@@ -136,9 +136,16 @@ class NhsRecordsConfigFlow(ConfigFlow, domain=DOMAIN):
 class NhsRecordsOptionsFlow(OptionsFlowWithReload):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
-            return self.async_create_entry(data={CONF_INTERVAL_HOURS: int(user_input[CONF_INTERVAL_HOURS])})
-        current = self.config_entry.options.get(CONF_INTERVAL_HOURS, DEFAULT_INTERVAL_HOURS)
-        schema = vol.Schema({vol.Required(CONF_INTERVAL_HOURS, default=current): NumberSelector(NumberSelectorConfig(
-            min=MIN_INTERVAL_HOURS, max=MAX_INTERVAL_HOURS, step=1, mode=NumberSelectorMode.BOX,
-            unit_of_measurement="hours"))})
+            options = {CONF_INTERVAL_HOURS: int(user_input[CONF_INTERVAL_HOURS])}
+            if user_input.get(CONF_AI_ENTITY):
+                options[CONF_AI_ENTITY] = user_input[CONF_AI_ENTITY]
+            return self.async_create_entry(data=options)
+        opts = self.config_entry.options
+        schema = vol.Schema({
+            vol.Required(CONF_INTERVAL_HOURS, default=opts.get(CONF_INTERVAL_HOURS, DEFAULT_INTERVAL_HOURS)): NumberSelector(
+                NumberSelectorConfig(min=MIN_INTERVAL_HOURS, max=MAX_INTERVAL_HOURS, step=1, mode=NumberSelectorMode.BOX,
+                                     unit_of_measurement="hours")),
+            vol.Optional(CONF_AI_ENTITY, description={"suggested_value": opts.get(CONF_AI_ENTITY)}):
+                EntitySelector(EntitySelectorConfig(domain="ai_task")),
+        })
         return self.async_show_form(step_id="init", data_schema=schema)

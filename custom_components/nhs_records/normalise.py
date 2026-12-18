@@ -61,9 +61,17 @@ def _day(value: str | None) -> date | None:
 
 
 def actions(msgs: list[dict[str, Any]], hosp: dict[str, list[dict[str, Any]]], today: date,
-            rebook_days: int = 120) -> list[dict[str, Any]]:
-    """Things that need doing: cancelled hospital appointments to rebook, new documents, unread messages."""
+            courses: list[dict[str, Any]] | None = None, rebook_days: int = 120,
+            collect_days: int = 14) -> list[dict[str, Any]]:
+    """Things that need doing: prescriptions to collect, cancelled appointments to rebook, new documents,
+    unread messages."""
     items: list[dict[str, Any]] = []
+    for c in courses or []:
+        issued = _day(c.get("last_issued"))
+        if (c.get("status") or "").lower() == "issued" and issued and today - timedelta(days=collect_days) <= issued <= today:
+            items.append({"uid": f"collect-{c['id']}",
+                          "summary": f"Collect prescription: {c['name']} (issued {issued.day} {issued:%b %Y})",
+                          "description": None})
     booked = {a["title"] for a in hosp["upcoming"]}
     for a in hosp["past"]:
         when = _day(a["start"])
@@ -83,11 +91,28 @@ def actions(msgs: list[dict[str, Any]], hosp: dict[str, list[dict[str, Any]]], t
     return items
 
 
+_ISSUED_ON = re.compile(r"Last Issued:\s*(\d{1,2} [A-Za-z]{3} \d{4})")
+_STATUS = re.compile(r"status\s+([A-Za-z]+)", re.IGNORECASE)
+
+
+def _iso_day(text: str) -> str | None:
+    try:
+        return datetime.strptime(text, "%d %b %Y").date().isoformat()
+    except ValueError:
+        return None
+
+
 def courses(raw: dict[str, Any] | None) -> list[dict[str, Any]]:
-    return [{"id": c.get("id"), "name": c.get("name"), "details": c.get("details"),
-             "last_issued": c.get("lastIssueDate"), "next_issue": c.get("nextIssueDate"),
-             "last_requested": c.get("lastRequested"), "requestable": c.get("requestable")}
-            for c in (raw or {}).get("courses") or []]
+    out = []
+    for c in (raw or {}).get("courses") or []:
+        details = c.get("details") or ""
+        issued = _ISSUED_ON.search(details)
+        statuses = _STATUS.findall(details)
+        out.append({"id": c.get("id"), "name": c.get("name"), "details": c.get("details"),
+                    "last_issued": c.get("lastIssueDate") or (_iso_day(issued.group(1)) if issued else None),
+                    "next_issue": c.get("nextIssueDate"), "last_requested": c.get("lastRequested"),
+                    "requestable": c.get("requestable"), "status": statuses[-1] if statuses else None})
+    return out
 
 
 def _medication(m: dict[str, Any]) -> dict[str, Any]:

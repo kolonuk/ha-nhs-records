@@ -2,6 +2,7 @@
 // sensors this integration creates, so it needs no extra permissions or API calls.
 const SECTIONS = [
   ["actions", "To do"],
+  ["ai_review", "AI review"],
   ["appointments", "Appointments"],
   ["messages", "Messages"],
   ["test_results", "Test results"],
@@ -54,6 +55,7 @@ class NhsRecordsPanel extends HTMLElement {
       const deviceId = registry[id].device_id || id;
       const device = (this._hass.devices || {})[deviceId];
       if (!people.has(deviceId)) people.set(deviceId, { name: device ? device.name_by_user || device.name : "NHS", kinds: {} });
+      if (id.startsWith("button.")) people.get(deviceId).button = id;
       const kind = state.attributes.kind;
       if (kind) people.get(deviceId).kinds[kind] = state;
     }
@@ -79,9 +81,20 @@ class NhsRecordsPanel extends HTMLElement {
     return h("li", {}, h("b", {}, this._date(a.start, true)), " ", a.title || "Appointment", where ? ` (${where})` : "", note);
   }
 
-  _section(kind, state) {
+  _section(kind, state, person) {
     const a = state.attributes;
     switch (kind) {
+      case "ai_review": {
+        if (!a.enabled) return h("p", { class: "empty" }, "Off. Choose an AI helper under Configure on the integration to turn this on.");
+        const press = h("button", { class: "ai" }, a.busy ? "Working..." : "Review my record");
+        if (a.busy || !person.button) press.setAttribute("disabled", "");
+        press.addEventListener("click", () => this._hass.callService("button", "press", { entity_id: person.button }));
+        return [
+          a.text ? h("pre", { class: "review" }, a.text) : h("p", { class: "empty" }, "No review written yet."),
+          a.written ? h("div", { class: "updated" }, `Written ${this._date(a.written, true)}. AI can make mistakes; it is not medical advice.`) : null,
+          press,
+        ];
+      }
       case "actions":
         return this._list((a.items || []).map((x) => h("li", {}, x.summary)), "Nothing needs doing.");
       case "messages":
@@ -103,8 +116,8 @@ class NhsRecordsPanel extends HTMLElement {
             h("pre", {}, r.detail || "No detail available.")))), "No test results.");
       case "prescriptions":
         return this._list((a.items || []).map((c) =>
-          h("li", {}, h("b", {}, c.name || "Medicine"), c.details ? ` - ${c.details}` : "",
-            c.next_issue ? ` (next issue ${this._date(c.next_issue)})` : "")), "No repeat prescriptions.");
+          h("li", {}, h("b", {}, c.name || "Medicine"), c.status ? ` [${c.status}${c.last_issued ? " " + this._date(c.last_issued) : ""}]` : "",
+            c.details ? ` - ${c.details}` : "", c.next_issue ? ` (next issue ${this._date(c.next_issue)})` : "")), "No repeat prescriptions.");
       case "medicines":
         return [
           this._list((a.items || []).map((m) => h("li", {}, m.name, (m.details || []).length ? ` - ${m.details.join(", ")}` : "")), "No current medicines."),
@@ -114,7 +127,8 @@ class NhsRecordsPanel extends HTMLElement {
       case "documents":
         return this._list((a.items || []).slice(0, 30).map((d) => {
           const title = [h("b", {}, this._date(d.date)), " ", d.name];
-          if (d.text) return h("li", {}, h("details", {}, h("summary", {}, title), h("pre", {}, d.text)));
+          if (d.text) return h("li", {}, h("details", {}, h("summary", {}, title, d.ocr ? " (read from a scan)" : ""),
+            d.ocr ? h("div", { class: "updated" }, "Read by AI from a scan, so it may contain mistakes.") : null, h("pre", {}, d.text)));
           const why = d.kind === "pdf" || d.kind === "png" || d.kind === "jpg" || d.kind === "jpeg" ? " (a scan or image: can't be shown as text here)" : "";
           return h("li", {}, title, why);
         }), "No documents.");
@@ -136,7 +150,10 @@ class NhsRecordsPanel extends HTMLElement {
       ul { margin: 4px 0; padding-left: 20px; } li { margin: 4px 0; }
       pre { white-space: pre-wrap; margin: 6px 0 6px 12px; font-family: inherit; color: var(--secondary-text-color); }
       summary { cursor: pointer; } .empty { color: var(--secondary-text-color); margin: 4px 0; }
-      .updated { color: var(--secondary-text-color); font-size: 12px; margin-top: 12px; }
+      .updated { color: var(--secondary-text-color); font-size: 12px; margin-top: 8px; }
+      pre.review { color: var(--primary-text-color); margin: 6px 0; }
+      button.ai { margin-top: 8px; padding: 8px 16px; border: none; border-radius: 8px; background: var(--primary-color); color: var(--text-primary-color, #fff); cursor: pointer; font: inherit; }
+      button.ai[disabled] { opacity: .5; cursor: default; }
     `);
     const people = this._people();
     const root = h("div", {},
@@ -145,7 +162,7 @@ class NhsRecordsPanel extends HTMLElement {
         const updated = (p.kinds.test_results || {}).attributes ? p.kinds.test_results.attributes.updated : null;
         return h("div", { class: "person" },
           h("h2", {}, p.name),
-          SECTIONS.map(([kind, title]) => p.kinds[kind] ? [h("h3", {}, title), this._section(kind, p.kinds[kind])] : null),
+          SECTIONS.map(([kind, title]) => p.kinds[kind] ? [h("h3", {}, title), this._section(kind, p.kinds[kind], p)] : null),
           updated ? h("div", { class: "updated" }, `Updated ${this._date(updated, true)}`) : null);
       }) : h("p", { class: "empty" }, "No NHS records yet. Add the NHS Records integration under Settings, Devices & services."));
     this.shadowRoot.replaceChildren(style, root);

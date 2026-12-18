@@ -41,10 +41,12 @@
         "title": "NHS Records options",
         "description": "How often to fetch this person's record from the NHS. Once a day (24 hours) is plenty for most people; every refresh makes a few requests to NHS services.",
         "data": {
-          "interval_hours": "Refresh every"
+          "interval_hours": "Refresh every",
+          "ai_entity": "AI helper (optional)"
         },
         "data_description": {
-          "interval_hours": "Number of hours between refreshes, from 1 to 168 (one week)."
+          "interval_hours": "Number of hours between refreshes, from 1 to 168 (one week).",
+          "ai_entity": "An AI task you have set up in Home Assistant, for example Claude or Ollama. It reads scanned letters and writes a plain-English review of the record. Anything sent to it leaves Home Assistant if that AI is a cloud service. Leave empty to keep this off."
         }
       }
     }

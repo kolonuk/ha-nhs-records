@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import struct
+import zlib
 
 from .normalise import html_to_text
 
@@ -249,6 +250,55 @@ def doc_to_text(data: bytes) -> str | None:
         return _clean_word_text("".join(parts)) or None
     except (ValueError, KeyError, IndexError, struct.error):
         return None
+
+
+# ---- PDF page images (scanned PDFs are just pictures of pages)
+
+MAX_PDF_PAGES = 3
+_MAX_BITMAP_BYTES = 40_000_000
+
+
+def _png(width: int, height: int, channels: int, raw: bytes) -> bytes:
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+
+    row = width * channels
+    scan = b"".join(b"\x00" + raw[y * row:(y + 1) * row] for y in range(height))  # filter type 0 per row
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2 if channels == 3 else 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(scan, 6)) + chunk(b"IEND", b""))
+
+
+def pdf_page_images(data: bytes) -> list[tuple[bytes, str]]:
+    """Pictures (bytes, mime type) found in a PDF: JPEGs as they are, plain RGB or grey bitmaps as PNG."""
+    out: list[tuple[bytes, str]] = []
+    for m in re.finditer(rb"\d+ 0 obj\s*<<((?:(?!>>\s*stream)[\s\S])*?)>>\s*stream\r?\n", data):
+        header = m.group(1)
+        if not re.search(rb"/Subtype\s*/Image", header):
+            continue
+        end = data.find(b"endstream", m.end())
+        if end < 0:
+            continue
+        raw = data[m.end():end]
+        raw = raw[:-2] if raw.endswith(b"\r\n") else raw[:-1] if raw.endswith(b"\n") else raw
+        if b"/DCTDecode" in header:
+            out.append((raw, "image/jpeg"))
+        elif b"/FlateDecode" in header and b"/Predictor" not in header and b"/BitsPerComponent 8" in header:
+            w, h = re.search(rb"/Width\s+(\d+)", header), re.search(rb"/Height\s+(\d+)", header)
+            channels = 3 if b"/DeviceRGB" in header else 1 if b"/DeviceGray" in header else 0
+            if not (w and h and channels):
+                continue
+            width, height = int(w.group(1)), int(h.group(1))
+            if width * height * channels > _MAX_BITMAP_BYTES:
+                continue
+            try:
+                pixels = zlib.decompress(raw)
+            except zlib.error:
+                continue
+            if len(pixels) == width * height * channels:
+                out.append((_png(width, height, channels, pixels), "image/png"))
+        if len(out) >= MAX_PDF_PAGES:
+            break
+    return out
 
 
 def extract_text(data: bytes) -> str | None:

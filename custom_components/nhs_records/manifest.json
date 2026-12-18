@@ -1,6 +1,9 @@
 {
   "domain": "nhs_records",
   "name": "NHS Records",
+  "after_dependencies": [
+    "ai_task"
+  ],
   "codeowners": [],
   "config_flow": true,
   "dependencies": [

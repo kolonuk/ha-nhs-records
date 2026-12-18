@@ -23,7 +23,7 @@ def test_courses_keep_only_what_is_shown():
     out = n.courses({"courses": [{"id": "c1", "name": "Medicine 5mg", "details": "One daily", "lastIssueDate": "2026-11-01",
                                   "nextIssueDate": None, "lastRequested": None, "requestable": True, "other": "x"}]})
     assert out == [{"id": "c1", "name": "Medicine 5mg", "details": "One daily", "last_issued": "2026-11-01",
-                    "next_issue": None, "last_requested": None, "requestable": True}]
+                    "next_issue": None, "last_requested": None, "requestable": True, "status": None}]
     assert n.courses(None) == []
 
 
@@ -141,3 +141,21 @@ def test_a_cancelled_appointment_that_has_been_rebooked_is_not_an_action():
     hospital = {"attachments": [], "upcoming": [{"id": "u", "start": "2027-01-10T10:00:00", "title": "Sleep medicine", "status": "booked"}],
                 "past": [{"id": "h2", "start": "2026-11-20T10:00:00", "title": "Sleep medicine", "status": "cancelled"}]}
     assert n.actions([], hospital, today=date(2026, 12, 18)) == []
+
+
+def test_course_status_and_last_issue_date_are_read_from_the_details_text():
+    details = "28 tablet - ONE tablet to be taken ONCE a day Last Issued: 24 Nov 2026 Last requested 24 Nov 26, status Issued"
+    c = n.courses({"courses": [{"id": "c1", "name": "Medicine", "details": details, "lastIssueDate": None}]})[0]
+    assert c["status"] == "Issued" and c["last_issued"] == "2026-11-24"
+    other = n.courses({"courses": [{"id": "c2", "name": "M", "details": "Requested on 1 Dec 26, status Requested"}]})[0]
+    assert other["status"] == "Requested" and other["last_issued"] is None
+
+
+def test_a_recently_issued_prescription_is_a_collect_reminder_that_expires():
+    from datetime import date
+    courses = [{"id": "c1", "name": "Medicine A", "status": "Issued", "last_issued": "2026-12-15"},
+               {"id": "c2", "name": "Medicine B", "status": "Issued", "last_issued": "2026-11-01"},
+               {"id": "c3", "name": "Medicine C", "status": "Requested", "last_issued": None}]
+    items = n.actions([], {"attachments": [], "upcoming": [], "past": []}, today=date(2026, 12, 18), courses=courses)
+    assert [i["uid"] for i in items] == ["collect-c1"]
+    assert items[0]["summary"] == "Collect prescription: Medicine A (issued 15 Dec 2026)"

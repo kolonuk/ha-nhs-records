@@ -7,6 +7,7 @@ CONF_EMAIL = "email"
 CONF_PASSWORD = "password"
 CONF_DEVICE = "device_cookie"
 CONF_INTERVAL_HOURS = "interval_hours"
+CONF_AI_ENTITY = "ai_entity"
 
 DEFAULT_INTERVAL_HOURS = 24
 MIN_INTERVAL_HOURS = 1
