@@ -11,6 +11,7 @@ Anything that talks to the NHS is checked against the real service instead. `tes
 ## Layout
 
 - `custom_components/nhs_records/nhs_client.py`: the NHS login and API calls, plain `aiohttp`.
+- `ai.py`: the optional AI helper. It uses Home Assistant's own `ai_task` entities, so there is no AI configuration of its own. Scans are handed over through the media folder (written for the call, deleted straight after). `coordinator.py` keeps downloaded scan pictures in memory and reads them in a background task, so no second NHS login is ever made (a login replaces the device cookie).
 - `normalise.py`: reshapes responses into flat lists and works out the to-do items. `documents.py`: reads HTML, RTF and Word `.doc` files with the standard library; files are identified by their first bytes because the NHS's own file type label is unreliable.
 - `coordinator.py`: the refresh. `sensor.py`, `calendar.py`: the entities. `config_flow.py`: setup, re-authentication, options.
 - `frontend/nhs-records-panel.js`: the sidebar page, plain JavaScript, reads the sensors.

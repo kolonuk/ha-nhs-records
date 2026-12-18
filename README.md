@@ -13,6 +13,7 @@ It signs in to the NHS App website with your own NHS login and reads your own re
 - An **NHS** page in the Home Assistant sidebar, for each person you link. It shows what needs doing, GP and hospital appointments, messages, test results, letters and documents you can open and read, repeat prescriptions and current medicines.
 - A **to-do list** that fills itself: cancelled hospital appointments to rebook, new hospital documents, and unread messages.
 - A **health calendar** with appointments and test results.
+- An optional **AI helper**: reads scanned letters, and writes a plain-English review of your record (see below).
 - Sensors you can use in automations:
 
   | Sensor | Shows |
@@ -25,8 +26,12 @@ It signs in to the NHS App website with your own NHS login and reads your own re
   | Repeat prescriptions | Your repeat medicines |
   | Current medicines | What you're currently prescribed |
   | Documents | Letters and documents, with their text where it can be read |
+  | Height, Weight, BMI (GP record) | What your GP practice has recorded, with the history |
+  | AI review | The AI helper's review (only if you turn it on) |
 
-Letters and documents are read as text when they're web pages, Word files or RTF. PDFs and scanned images can't be read without OCR software, so those are listed but not shown.
+Letters and documents are read as text when they're web pages, Word files or RTF. PDFs and scanned images need the AI helper (below); without it they're listed but not shown.
+
+Repeat prescriptions show their status, and a prescription that was issued in the last two weeks appears on the to-do list as something to collect.
 
 Several people can be linked, each to their own Home Assistant person.
 
@@ -46,6 +51,16 @@ That's it. You enter the code once per person: after that Home Assistant is trus
 
 It refreshes once a day. To change that, open the integration and select Configure; you can pick anything from every hour to once a week.
 
+## Optional: AI helper
+
+Open the integration, select Configure, and choose an **AI helper**: any AI task you already have in Home Assistant, such as Claude or Ollama. With it on:
+
+- Scanned letters and PDFs are read and turned into text, in the background, once each. A local model can take a few minutes a page.
+- A **Review with AI** button (on the NHS page, and as a button entity) writes a short plain-English review: what's new, what needs attention, and questions to ask your GP. It's a starting point for a conversation, not medical advice, and it can be wrong.
+- You can also pick other sensors (a watch, scales, a sleep machine) to include in that review.
+
+Anything the AI is given leaves Home Assistant if the AI is a cloud service, so a local one such as Ollama keeps it on your network. It is off unless you choose one.
+
 ## Good to know
 
 - **Text messages.** Only setting up and re-authenticating send a text. A normal refresh never does. If the NHS stops trusting Home Assistant, you'll get a prompt to re-authenticate and enter a new code.
@@ -55,7 +70,7 @@ It refreshes once a day. To change that, open the integration and select Configu
 
 ## Privacy
 
-Your NHS password, a device token and your record (including the text of your letters and documents) are stored by Home Assistant, which doesn't encrypt its storage, so look after your backups. Anyone who can log in to your Home Assistant can see the NHS page and sensors. Nothing is sent anywhere except to NHS servers.
+Your NHS password, a device token and your record (including the text of your letters and documents) are stored by Home Assistant, which doesn't encrypt its storage, so look after your backups. Anyone who can log in to your Home Assistant can see the NHS page and sensors. Nothing is sent anywhere except to NHS servers and, if you turn it on, the AI helper you choose.
 
 ## Developers
 
