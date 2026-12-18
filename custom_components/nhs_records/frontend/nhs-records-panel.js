@@ -14,7 +14,7 @@ function h(tag, props, ...children) {
     if (k === "class") el.className = v;
     else el.setAttribute(k, v);
   }
-  for (const c of children.flat()) {
+  for (const c of children.flat(Infinity)) {
     if (c === null || c === undefined || c === false) continue;
     el.append(typeof c === "string" ? document.createTextNode(c) : c);  // text nodes only: never HTML
   }
@@ -96,7 +96,7 @@ class NhsRecordsPanel extends HTMLElement {
             c.next_issue ? ` (next issue ${this._date(c.next_issue)})` : "")), "No repeat prescriptions.");
       case "medicines":
         return [
-          this._list((a.items || []).map((m) => h("li", {}, h("b", {}, m.name), (m.details || []).length ? ` - ${m.details.join(", ")}` : "")), "No current medicines."),
+          this._list((a.items || []).map((m) => h("li", {}, m.name, (m.details || []).length ? ` - ${m.details.join(", ")}` : "")), "No current medicines."),
           (a.past || []).length ? h("details", {}, h("summary", {}, `Past medicines (${a.past.length})`),
             h("ul", {}, a.past.map((m) => h("li", {}, m.name)))) : null,
         ];

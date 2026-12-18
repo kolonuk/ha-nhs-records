@@ -105,7 +105,8 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     _LOGGER.debug("could not fetch detail for a test result; will retry next refresh")
             date = item.get("date")
             out.append({"id": rid, "date": date.get("value") if isinstance(date, dict) else date,
-                        "description": item.get("description"), "detail": self._details.get(rid)})
+                        "description": item.get("description"),
+                        "detail": normalise.html_to_text(self._details.get(rid)) or None})
         if changed:
             await self._store.async_save(self._details)
         out.sort(key=lambda r: r["date"] or "", reverse=True)
