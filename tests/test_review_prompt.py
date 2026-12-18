@@ -26,3 +26,20 @@ def test_prompt_is_capped_so_a_long_record_cannot_overflow_the_model():
 def test_instructions_say_what_the_ai_must_not_do():
     low = ai.INSTRUCTIONS.lower()
     assert "not medical advice" in low and "do not diagnose" in low and "do not invent" in low
+
+
+def test_other_home_assistant_sensors_are_included_when_given():
+    p = ai.build_review_prompt(DATA, today="2026-12-18", extra=[("Resting heart rate", "74", "bpm"), ("Sleep score", "48", "")])
+    assert "OTHER HEALTH DATA" in p and "Resting heart rate: 74 bpm" in p and "Sleep score: 48" in p
+
+
+def test_no_extra_section_when_nothing_given():
+    assert "OTHER HEALTH DATA" not in ai.build_review_prompt(DATA, today="2026-12-18")
+
+
+def test_measurements_from_the_gp_record_are_in_the_prompt():
+    d = {**DATA, "measurements": {"height_m": [{"date": "2026-09-28T10:11:55+00:00", "value": 1.71}],
+                                  "weight_kg": [{"date": "2026-09-28T10:11:55+00:00", "value": 98.0}],
+                                  "bmi": [{"date": "2026-09-28T10:11:55+00:00", "value": 33.51}]}}
+    p = ai.build_review_prompt(d, today="2026-12-18")
+    assert "Height 1.71 m" in p and "Weight 98.0 kg" in p and "BMI 33.51" in p

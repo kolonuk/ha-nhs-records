@@ -19,7 +19,7 @@ from . import ai
 from . import documents as docs
 from . import normalise
 from .const import (
-    CONF_AI_ENTITY, CONF_DEVICE, CONF_EMAIL, CONF_INTERVAL_HOURS, CONF_PASSWORD, DEFAULT_INTERVAL_HOURS, DOMAIN,
+    CONF_AI_ENTITY, CONF_DEVICE, CONF_EXTRA_ENTITIES, CONF_EMAIL, CONF_INTERVAL_HOURS, CONF_PASSWORD, DEFAULT_INTERVAL_HOURS, DOMAIN,
 )
 from .nhs_client import (
     NhsAuthExpired, NhsBadCredentials, NhsClient, NhsError, NhsNeedsCode, NhsRateLimited, new_client,
@@ -114,6 +114,7 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return {
             "test_results": await self._results(client, record.get("testResults", {}).get("data", [])),
             "medications": normalise.medications((record.get("medications") or {}).get("data")),
+            "measurements": normalise.measurements(record),
             "documents": await self._documents(client, normalise.documents((record.get("documents") or {}).get("data"))),
             "gp_appointments": gp,
             "hospital": hospital,
@@ -208,8 +209,17 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         self.ai_busy = True
         self.async_update_listeners()
-        prompt = ai.build_review_prompt(self.data, today=dt_util.now().date().isoformat())
+        prompt = ai.build_review_prompt(self.data, today=dt_util.now().date().isoformat(), extra=self._extra_context())
         self._review_task = self.hass.async_create_background_task(self._review(prompt), f"{DOMAIN}_review")
+
+    def _extra_context(self) -> list[tuple[str, str, str]]:
+        """Current values of the other Home Assistant sensors chosen for the review (watch, scales, sleep machine)."""
+        out = []
+        for entity_id in self._entry.options.get(CONF_EXTRA_ENTITIES) or []:
+            state = self.hass.states.get(entity_id)
+            if state and state.state not in ("unknown", "unavailable", "None", ""):
+                out.append((state.name, state.state, state.attributes.get("unit_of_measurement") or ""))
+        return out
 
     async def _review(self, prompt: str) -> None:
         try:

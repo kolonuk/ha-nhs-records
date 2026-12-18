@@ -14,7 +14,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
-    CONF_AI_ENTITY, CONF_DEVICE, CONF_EMAIL, CONF_INTERVAL_HOURS, CONF_PASSWORD, CONF_PERSON,
+    CONF_AI_ENTITY, CONF_DEVICE, CONF_EXTRA_ENTITIES, CONF_EMAIL, CONF_INTERVAL_HOURS, CONF_PASSWORD, CONF_PERSON,
     DEFAULT_INTERVAL_HOURS, DOMAIN, MAX_INTERVAL_HOURS, MIN_INTERVAL_HOURS,
 )
 from .nhs_client import NhsBadCode, NhsBadCredentials, NhsClient, NhsError, NhsRateLimited, new_client
@@ -139,6 +139,8 @@ class NhsRecordsOptionsFlow(OptionsFlowWithReload):
             options = {CONF_INTERVAL_HOURS: int(user_input[CONF_INTERVAL_HOURS])}
             if user_input.get(CONF_AI_ENTITY):
                 options[CONF_AI_ENTITY] = user_input[CONF_AI_ENTITY]
+            if user_input.get(CONF_EXTRA_ENTITIES):
+                options[CONF_EXTRA_ENTITIES] = user_input[CONF_EXTRA_ENTITIES]
             return self.async_create_entry(data=options)
         opts = self.config_entry.options
         schema = vol.Schema({
@@ -147,5 +149,7 @@ class NhsRecordsOptionsFlow(OptionsFlowWithReload):
                                      unit_of_measurement="hours")),
             vol.Optional(CONF_AI_ENTITY, description={"suggested_value": opts.get(CONF_AI_ENTITY)}):
                 EntitySelector(EntitySelectorConfig(domain="ai_task")),
+            vol.Optional(CONF_EXTRA_ENTITIES, description={"suggested_value": opts.get(CONF_EXTRA_ENTITIES)}):
+                EntitySelector(EntitySelectorConfig(domain="sensor", multiple=True)),
         })
         return self.async_show_form(step_id="init", data_schema=schema)

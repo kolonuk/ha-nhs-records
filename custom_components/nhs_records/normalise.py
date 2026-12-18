@@ -189,3 +189,26 @@ def html_to_text(raw: str | None) -> str:
     parser.close()
     lines = [re.sub(r"[ \t]+", " ", line).strip() for line in "".join(parser.parts).splitlines()]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip("\n")
+
+
+_HEIGHT = re.compile(r"O/E - height \([^)]*\)\s*([\d.]+)\s*m\b")
+_WEIGHT = re.compile(r"O/E - weight \([^)]*\)\s*([\d.]+)\s*Kg", re.IGNORECASE)
+_BMI = re.compile(r"Body mass index - observation \([^)]*\)\s*([\d.]+)")
+
+
+def measurements(record: dict[str, Any] | None) -> dict[str, list[dict[str, Any]]]:
+    """Height, weight and BMI that the GP practice has recorded, newest first."""
+    out: dict[str, list[dict[str, Any]]] = {"height_m": [], "weight_kg": [], "bmi": []}
+    for event in ((record or {}).get("tppDcrEvents") or {}).get("data") or []:
+        for item in event.get("eventItems") or []:
+            if not isinstance(item, str):
+                continue
+            for key, pattern in (("height_m", _HEIGHT), ("weight_kg", _WEIGHT), ("bmi", _BMI)):
+                m = pattern.search(item)
+                if m:
+                    entry = {"date": event.get("date"), "value": float(m.group(1))}
+                    if entry not in out[key]:
+                        out[key].append(entry)
+    for values in out.values():
+        values.sort(key=lambda v: v["date"] or "", reverse=True)
+    return out

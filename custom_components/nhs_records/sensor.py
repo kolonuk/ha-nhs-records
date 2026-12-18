@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -21,7 +21,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry,
     async_add_entities([
         TestResultsSensor(c, entry), LatestTestResultSensor(c, entry), NextAppointmentSensor(c, entry),
         MessagesSensor(c, entry), ActionsSensor(c, entry), AiReviewSensor(c, entry), PrescriptionsSensor(c, entry), MedicinesSensor(c, entry),
-        DocumentsSensor(c, entry),
+        DocumentsSensor(c, entry), HeightSensor(c, entry), WeightRecordSensor(c, entry), BmiRecordSensor(c, entry),
     ])
 
 
@@ -35,7 +35,7 @@ def to_datetime(value: str | None):
 
 class _Base(CoordinatorEntity[NhsCoordinator], SensorEntity):
     _attr_has_entity_name = True
-    _unrecorded_attributes = frozenset({"items", "upcoming", "past", "detail", "text"})
+    _unrecorded_attributes = frozenset({"items", "upcoming", "past", "detail", "text", "history"})
     kind = ""
 
     def __init__(self, coordinator: NhsCoordinator, entry: NhsConfigEntry, key: str, name: str, icon: str) -> None:
@@ -201,3 +201,49 @@ class AiReviewSensor(_Base):
         c = self.coordinator
         return {"kind": self.kind, "enabled": bool(c.ai_entity), "busy": c.ai_busy,
                 "text": (c.ai_review or {}).get("text"), "written": (c.ai_review or {}).get("updated")}
+
+
+class _Measurement(_Base):
+    """A value your GP practice has recorded (height, weight, BMI). History is in the `history` attribute."""
+
+    key = ""
+    factor = 1.0
+
+    @property
+    def _history(self) -> list[dict[str, Any]]:
+        return self._data["measurements"][self.key]
+
+    @property
+    def native_value(self) -> float | None:
+        return round(self._history[0]["value"] * self.factor, 2) if self._history else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        latest = self._history[0] if self._history else {}
+        return {"kind": self.kind, "recorded": latest.get("date"), "history": self._history[:20]}
+
+
+class HeightSensor(_Measurement):
+    kind, key, factor = "height", "height_m", 100.0
+    _attr_native_unit_of_measurement = "cm"
+    _attr_device_class = SensorDeviceClass.DISTANCE
+
+    def __init__(self, c: NhsCoordinator, e: NhsConfigEntry) -> None:
+        super().__init__(c, e, "height", "Height (GP record)", "mdi:human-male-height")
+
+
+class WeightRecordSensor(_Measurement):
+    kind, key = "weight_record", "weight_kg"
+    _attr_native_unit_of_measurement = "kg"
+    _attr_device_class = SensorDeviceClass.WEIGHT
+
+    def __init__(self, c: NhsCoordinator, e: NhsConfigEntry) -> None:
+        super().__init__(c, e, "weight_record", "Weight (GP record)", "mdi:scale-bathroom")
+
+
+class BmiRecordSensor(_Measurement):
+    kind, key = "bmi_record", "bmi"
+    _attr_native_unit_of_measurement = "kg/m\u00b2"
+
+    def __init__(self, c: NhsCoordinator, e: NhsConfigEntry) -> None:
+        super().__init__(c, e, "bmi_record", "BMI (GP record)", "mdi:human")

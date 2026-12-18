@@ -5,6 +5,7 @@ const SECTIONS = [
   ["ai_review", "AI review"],
   ["appointments", "Appointments"],
   ["messages", "Messages"],
+  ["bmi_record", "Body measurements (GP record)"],
   ["test_results", "Test results"],
   ["documents", "Documents and letters"],
   ["prescriptions", "Repeat prescriptions"],
@@ -84,6 +85,14 @@ class NhsRecordsPanel extends HTMLElement {
   _section(kind, state, person) {
     const a = state.attributes;
     switch (kind) {
+      case "bmi_record": {
+        const v = (st, unit, dp) => (st && !isNaN(Number(st.state)) ? `${Number(st.state).toFixed(dp)} ${unit}` : null);
+        const parts = [v(person.kinds.height, "cm", 0) && `Height ${v(person.kinds.height, "cm", 0)}`,
+                       v(person.kinds.weight_record, "kg", 1) && `Weight ${v(person.kinds.weight_record, "kg", 1)}`,
+                       v(state, "", 1) && `BMI ${v(state, "", 1)}`].filter(Boolean);
+        return parts.length ? [h("p", {}, parts.join("  |  ")),
+          a.recorded ? h("div", { class: "updated" }, `Last recorded ${this._date(a.recorded)}`) : null] : h("p", { class: "empty" }, "No measurements recorded.");
+      }
       case "ai_review": {
         if (!a.enabled) return h("p", { class: "empty" }, "Off. Choose an AI helper under Configure on the integration to turn this on.");
         const press = h("button", { class: "ai" }, a.busy ? "Working..." : "Review my record");

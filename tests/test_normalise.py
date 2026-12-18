@@ -159,3 +159,26 @@ def test_a_recently_issued_prescription_is_a_collect_reminder_that_expires():
     items = n.actions([], {"attachments": [], "upcoming": [], "past": []}, today=date(2026, 12, 18), courses=courses)
     assert [i["uid"] for i in items] == ["collect-c1"]
     assert items[0]["summary"] == "Collect prescription: Medicine A (issued 15 Dec 2026)"
+
+
+def test_height_weight_and_bmi_are_read_from_gp_event_entries_newest_first():
+    record = {"tppDcrEvents": {"data": [
+        {"date": "2026-09-28T10:11:55+00:00", "eventItems": [
+            "Coded entry - O/E - height (229..) 1.71 m (\u2248 5 ' 7 \")",
+            "Coded entry - O/E - weight (22A..) 98 Kg (\u2248 15 st 6 lb)",
+            "Coded entry - Body mass index - observation (22K..) 33.51 Kg/m\u00b2"]},
+        {"date": "2026-06-01T09:00:00+00:00", "eventItems": [
+            "Coded entry - O/E - weight (22A..) 110 Kg (\u2248 17 st 5 lb)",
+            "Coded entry - Body mass index - observation (22K..) 37.62 Kg/m\u00b2",
+            "Coded entry - Weight loss advised (XM1Xl)"]},
+        {"date": "2026-05-01T09:00:00+00:00", "eventItems": ["Coded entry - Something else (X1)"]},
+    ]}}
+    out = n.measurements(record)
+    assert out["height_m"] == [{"date": "2026-09-28T10:11:55+00:00", "value": 1.71}]
+    assert out["weight_kg"] == [{"date": "2026-09-28T10:11:55+00:00", "value": 98.0}, {"date": "2026-06-01T09:00:00+00:00", "value": 110.0}]
+    assert out["bmi"][0] == {"date": "2026-09-28T10:11:55+00:00", "value": 33.51} and out["bmi"][1]["value"] == 37.62
+
+
+def test_measurements_tolerate_a_record_without_events():
+    assert n.measurements({}) == {"height_m": [], "weight_kg": [], "bmi": []}
+    assert n.measurements({"tppDcrEvents": {"data": [{"date": "d", "eventItems": [None, 5]}]}}) == {"height_m": [], "weight_kg": [], "bmi": []}

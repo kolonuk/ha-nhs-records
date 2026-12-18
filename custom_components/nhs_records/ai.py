@@ -27,11 +27,18 @@ def _clip(text: str | None, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + "..."
 
 
-def build_review_prompt(data: dict[str, Any], today: str) -> str:
+def build_review_prompt(data: dict[str, Any], today: str, extra: list[tuple[str, str, str]] | None = None) -> str:
     """The record as plain text for the AI to review. Long items are clipped and the whole thing is capped."""
     out = [f"Today is {today}.", "", "TEST RESULTS (newest first):"]
     for r in data.get("test_results", [])[:15]:
         out.append(f"- {(r.get('date') or '')[:10]} {r.get('description')}: {_clip(r.get('detail'), 600)}")
+    m = data.get("measurements") or {}
+    latest = {k: (m.get(k) or [None])[0] for k in ("height_m", "weight_kg", "bmi")}
+    if any(latest.values()):
+        out += ["", "MEASUREMENTS RECORDED BY THE GP:"]
+        for label, key, unit in (("Height", "height_m", "m"), ("Weight", "weight_kg", "kg"), ("BMI", "bmi", "")):
+            if latest[key]:
+                out.append(f"- {label} {latest[key]['value']} {unit}".rstrip() + f" ({(latest[key]['date'] or '')[:10]})")
     out += ["", "CURRENT MEDICINES:"]
     meds = data.get("medications", {})
     out += [f"- {m['name']} {'; '.join(m.get('details') or [])}" for m in meds.get("current", []) + meds.get("acute", [])]
@@ -50,6 +57,9 @@ def build_review_prompt(data: dict[str, Any], today: str) -> str:
     out += ["", "LETTERS AND DOCUMENTS (newest first):"]
     for d in [d for d in data.get("documents", []) if d.get("text")][:5]:
         out.append(f"- {(d.get('date') or '')[:10]} {d['name']}: {_clip(d['text'], 600)}")
+    if extra:
+        out += ["", "OTHER HEALTH DATA FROM HOME ASSISTANT (watch, scales, sleep machine):"]
+        out += [f"- {name}: {state} {unit}".rstrip() for name, state, unit in extra]
     return "\n".join(out)[:MAX_PROMPT_CHARS]
 
 
