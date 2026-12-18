@@ -4,9 +4,11 @@
 
 See your NHS health record in Home Assistant: test results, appointments, repeat prescriptions, medicines and documents, on a page in the sidebar and as sensors you can use in automations.
 
-It signs in to the NHS App website with your own NHS login and reads your own record, the same way the website does. It's a normal integration.
-
 Not affiliated with the NHS.
+
+**DO NOT JUST TRUST THIS PROJECT!** Why not? This plugin allows you to import your NHS records in to HA. However, what else does it actually do? ONLY **you** can decide if this is trustworthy, and to do that you need to check the code. You need to make sure that this project doesn't send your data to some third party in China or Russia.
+
+Myself, I know it's safe, because I wrote it for a particular purpose just for me, but you need to have that same confidence.
 
 ## What you get
 
