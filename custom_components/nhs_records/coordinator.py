@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 import aiohttp
@@ -265,16 +265,34 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         self.ai_busy = True
         self.async_update_listeners()
-        prompt = ai.build_review_prompt(self.data, today=dt_util.now().date().isoformat(), extra=self._extra_context())
+        prompt = ai.build_review_prompt(self.data, today=dt_util.now().date().isoformat(), extra=await self._extra_context())
         self._review_task = self.hass.async_create_background_task(self._review(prompt), f"{DOMAIN}_review")
 
-    def _extra_context(self) -> list[tuple[str, str, str]]:
-        """Current values of the other Home Assistant sensors chosen for the review (watch, scales, sleep machine)."""
+    async def _extra_context(self) -> list[str]:
+        """The other Home Assistant sensors chosen for the review (watch, scales, sleep machine), each with its
+        last few days from the long-term statistics so the AI can see trends, not just a snapshot."""
+        ids = [e for e in self._entry.options.get(CONF_EXTRA_ENTITIES) or [] if self.hass.states.get(e)]
+        history: dict[str, list[tuple[date, float]]] = {}
+        try:
+            from homeassistant.components.recorder import get_instance
+            from homeassistant.components.recorder.statistics import statistics_during_period
+
+            start = dt_util.as_utc(dt_util.now() - timedelta(days=130))
+            rows = await get_instance(self.hass).async_add_executor_job(
+                statistics_during_period, self.hass, start, None, set(ids), "day", None, {"mean"})
+            for entity_id, items in rows.items():
+                history[entity_id] = [(dt_util.as_local(dt_util.utc_from_timestamp(r["start"] / 1000 if r["start"] > 1e11 else r["start"])).date(), r["mean"])
+                                      for r in items if r.get("mean") is not None]
+        except Exception:  # noqa: BLE001 - history is a bonus; fall back to current values
+            _LOGGER.debug("could not read sensor history for the AI review", exc_info=True)
         out = []
-        for entity_id in self._entry.options.get(CONF_EXTRA_ENTITIES) or []:
+        today = dt_util.now().date()
+        for entity_id in ids:
             state = self.hass.states.get(entity_id)
-            if state and state.state not in ("unknown", "unavailable", "None", ""):
-                out.append((state.name, state.state, state.attributes.get("unit_of_measurement") or ""))
+            if state.state in ("unknown", "unavailable", "None", ""):
+                continue
+            out.append(ai.describe_series(state.name, state.attributes.get("unit_of_measurement") or "", state.state,
+                                          history.get(entity_id, []), today))
         return out
 
     async def _review(self, prompt: str) -> None:

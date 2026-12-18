@@ -75,3 +75,34 @@ def test_instructions_stop_the_ai_assuming_old_courses_are_still_being_taken():
 def test_cancelled_appointments_are_labelled_in_the_prompt():
     d = {**DATA, "appointments": {"upcoming": [{"start": "2026-12-18T09:35:00+00:00", "title": "GP appointment", "status": "cancelled"}], "past": []}}
     assert "GP appointment (cancelled)" in ai.build_review_prompt(d, today="2026-12-18")
+
+
+from datetime import date as _date
+
+
+def test_a_sensor_is_described_by_today_yesterday_and_two_days_ago():
+    daily = [(_date(2026, 12, 15), 62.0), (_date(2026, 12, 16), 55.0), (_date(2026, 12, 17), 70.0)]
+    line = ai.describe_series("Sleep score", "", "48", daily, today=_date(2026, 12, 18))
+    assert line == "Sleep score: today 48, yesterday 70, 2 days ago 55, 3 days ago 62"
+
+
+def test_units_are_shown_and_days_without_data_are_skipped():
+    daily = [(_date(2026, 12, 17), 73.0), (_date(2026, 12, 15), 75.4)]
+    line = ai.describe_series("Resting heart rate", "bpm", "74", daily, today=_date(2026, 12, 18))
+    assert line == "Resting heart rate: today 74 bpm, yesterday 73 bpm, 3 days ago 75.4 bpm"
+
+
+def test_a_value_that_has_not_changed_for_days_is_flagged():
+    daily = [(_date(2026, 12, 18) - __import__("datetime").timedelta(days=d), 104.3) for d in range(1, 125)]
+    line = ai.describe_series("Weight", "kg", "104.3", sorted(daily), today=_date(2026, 12, 18))
+    assert line.startswith("Weight: today 104.3 kg, yesterday 104.3 kg, 2 days ago 104.3 kg, 3 days ago 104.3 kg")
+    assert line.endswith("unchanged for 125 days, so there may be no new reading")
+
+
+def test_a_sensor_with_no_history_is_just_its_current_value():
+    assert ai.describe_series("HRV status", "", "balanced", [], today=_date(2026, 12, 18)) == "HRV status: balanced"
+
+
+def test_ready_made_lines_can_be_passed_as_the_other_data():
+    p = ai.build_review_prompt(DATA, today="2026-12-18", extra=["Sleep score: today 48, yesterday 70"])
+    assert "- Sleep score: today 48, yesterday 70" in p

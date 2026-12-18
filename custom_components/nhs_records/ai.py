@@ -6,7 +6,7 @@ entity is chosen in the integration's options, because it sends health informati
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +40,33 @@ def _section(title: str, lines: list[str], budget: int) -> list[str]:
     return ["", title, body[:budget] + ("..." if len(body) > budget else "")]
 
 
-def build_review_prompt(data: dict[str, Any], today: str, extra: list[tuple[str, str, str]] | None = None) -> str:
+def _fmt(value: float) -> str:
+    return f"{round(value, 1):g}"
+
+
+def describe_series(name: str, unit: str, current: str, daily: list[tuple[date, float]], today: date) -> str:
+    """One line for a sensor: today's value, the last few days, and a warning if it has stopped changing."""
+    suffix = f" {unit}" if unit else ""
+    if not daily:
+        return f"{name}: {current}{suffix}"
+    by_day = dict(daily)
+    labels = {1: "yesterday", 2: "2 days ago", 3: "3 days ago"}
+    parts = [f"today {current}{suffix}"]
+    parts += [f"{labels[n]} {_fmt(by_day[today - timedelta(days=n)])}{suffix}" for n in (1, 2, 3) if today - timedelta(days=n) in by_day]
+    line = f"{name}: " + ", ".join(parts)
+    try:
+        now = float(current)
+    except ValueError:
+        return line
+    same = 1
+    while (day := today - timedelta(days=same)) in by_day and abs(by_day[day] - now) < 0.05:
+        same += 1
+    if same >= 5:
+        line += f" - unchanged for {same} days, so there may be no new reading"
+    return line
+
+
+def build_review_prompt(data: dict[str, Any], today: str, extra: list[tuple[str, str, str] | str] | None = None) -> str:
     """The record as plain text for the AI to review. Short facts come first and long text (results, messages,
     letters) last, each with its own budget, so the overall cap can never cut off the short facts."""
     out = [f"Today is {today}."]
@@ -52,8 +78,8 @@ def build_review_prompt(data: dict[str, Any], today: str, extra: list[tuple[str,
                  if latest[key]]
         out += _section("MEASUREMENTS RECORDED BY THE GP:", lines, 600)
     if extra:
-        out += _section("OTHER HEALTH DATA FROM HOME ASSISTANT (watch, scales, sleep machine):",
-                        [f"- {name}: {state} {unit}".rstrip() for name, state, unit in extra], 2000)
+        out += _section("OTHER HEALTH DATA FROM HOME ASSISTANT (watch, scales, sleep machine; the last few days):",
+                        [f"- {e}" if isinstance(e, str) else f"- {e[0]}: {e[1]} {e[2]}".rstrip() for e in extra], 4000)
     meds = data.get("medications", {"current": [], "acute": [], "past": []})
     day = date.fromisoformat(today)
     line = lambda m: f"- {m['name']} (issued {(m.get('date') or '')[:10]})"  # noqa: E731
