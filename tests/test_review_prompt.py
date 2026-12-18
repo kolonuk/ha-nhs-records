@@ -43,3 +43,13 @@ def test_measurements_from_the_gp_record_are_in_the_prompt():
                                   "bmi": [{"date": "2026-09-28T10:11:55+00:00", "value": 33.51}]}}
     p = ai.build_review_prompt(d, today="2026-12-18")
     assert "Height 1.71 m" in p and "Weight 98.0 kg" in p and "BMI 33.51" in p
+
+
+def test_other_sensors_survive_the_length_cap_even_with_a_huge_record():
+    huge = {**DATA,
+            "test_results": [{"date": "2026-01-01", "description": f"Test {i}", "detail": "x" * 5000} for i in range(60)],
+            "documents": [{"date": "2026-01-01", "name": f"Doc {i}", "text": "y" * 5000} for i in range(30)],
+            "messages": [{"sender": "S", "date": "2026-01-01", "body": "z" * 5000, "read": False} for _ in range(20)]}
+    p = ai.build_review_prompt(huge, today="2026-12-18", extra=[("Resting heart rate", "74", "bpm")])
+    assert len(p) <= ai.MAX_PROMPT_CHARS
+    assert "Resting heart rate: 74 bpm" in p and "Medicine A 10mg" in p and "Dr A - Review" in p
