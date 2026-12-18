@@ -82,11 +82,14 @@ def build_review_prompt(data: dict[str, Any], today: str, extra: list[tuple[str,
     out = [f"Today is {today}."]
     m = data.get("measurements") or {}
     latest = {k: (m.get(k) or [None])[0] for k in ("height_m", "weight_kg", "bmi")}
-    if any(latest.values()):
+    bp = (m.get("bp") or [])[:3]
+    if any(latest.values()) or bp:
         lines = [f"- {label} {latest[key]['value']} {unit}".rstrip() + f" ({(latest[key]['date'] or '')[:10]})"
                  for label, key, unit in (("Height", "height_m", "m"), ("Weight", "weight_kg", "kg"), ("BMI", "bmi", ""))
                  if latest[key]]
-        out += _section("MEASUREMENTS RECORDED BY THE GP:", lines, 300)
+        if bp:
+            lines.append("- Blood pressure " + ", ".join(f"{b['systolic']}/{b['diastolic']} ({(b['date'] or '')[:10]})" for b in bp) + " mmHg")
+        out += _section("MEASUREMENTS RECORDED BY THE GP:", lines, 420)
     if extra:
         out += _section("OTHER HEALTH DATA FROM HOME ASSISTANT (watch, scales, sleep machine; the last few days):",
                         [f"- {e}" if isinstance(e, str) else f"- {e[0]}: {e[1]} {e[2]}".rstrip() for e in extra], 3200)
@@ -105,6 +108,12 @@ def build_review_prompt(data: dict[str, Any], today: str, extra: list[tuple[str,
     out += _section("UPCOMING APPOINTMENTS:", [f"- {a['start']} {a['title']}{label(a)}" for a in appts["upcoming"]], 300)
     out += _section("RECENT APPOINTMENTS:", [f"- {a['start']} {a['title']}{label(a)}" for a in appts["past"][:5]], 450)
     out += _section("THINGS THAT NEED DOING:", [f"- {a['summary']}" for a in data.get("actions", [])], 500)
+    notable = [v for v in data.get("test_values", []) if v.get("flag") or "A1c" in v["name"]][:10]
+    out += _section("NOTABLE TEST VALUES (out of range or HbA1c; earlier values in brackets):",
+                    [f"- {v['name']}: {v['value']:g} {v.get('unit') or ''}".rstrip()
+                     + (f" [{v['range']}]" if v.get("range") else "") + (f" {v['flag'].upper()}" if v.get("flag") else "")
+                     + (" (earlier " + ", ".join(f"{p['value']:g}" for p in v["previous"][:3]) + ")" if v.get("previous") else "")
+                     for v in notable], 900)
     out += _section("TEST RESULTS (newest first):",
                     [f"- {(r.get('date') or '')[:10]} {r.get('description')}: {_clip(r.get('detail'), 200)}"
                      for r in data.get("test_results", [])[:8]], 1500)

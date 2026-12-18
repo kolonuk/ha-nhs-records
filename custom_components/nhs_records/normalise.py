@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from html.parser import HTMLParser
-from datetime import date, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 
@@ -152,8 +152,7 @@ def actions(msgs: list[dict[str, Any]], hosp: dict[str, list[dict[str, Any]]], t
 
 
 def timezone_utc() -> tzinfo:
-    from datetime import timezone
-    return timezone.utc
+    return UTC
 
 
 _ISSUED_ON = re.compile(r"Last Issued:\s*(\d{1,2} [A-Za-z]{3} \d{4})")
@@ -283,21 +282,30 @@ def html_to_text(raw: str | None) -> str:
 _HEIGHT = re.compile(r"O/E - height \([^)]*\)\s*([\d.]+)\s*m\b")
 _WEIGHT = re.compile(r"O/E - weight \([^)]*\)\s*([\d.]+)\s*Kg", re.IGNORECASE)
 _BMI = re.compile(r"Body mass index - observation \([^)]*\)\s*([\d.]+)")
+_SYSTOLIC = re.compile(r"O/E - Systolic BP reading \([^)]*\)\s*(\d+)\s*mmHg")
+_DIASTOLIC = re.compile(r"O/E - Diastolic BP reading \([^)]*\)\s*(\d+)\s*mmHg")
 
 
 def measurements(record: dict[str, Any] | None) -> dict[str, list[dict[str, Any]]]:
     """Height, weight and BMI that the GP practice has recorded, newest first."""
-    out: dict[str, list[dict[str, Any]]] = {"height_m": [], "weight_kg": [], "bmi": []}
+    out: dict[str, list[dict[str, Any]]] = {"height_m": [], "weight_kg": [], "bmi": [], "bp": []}
     for event in ((record or {}).get("tppDcrEvents") or {}).get("data") or []:
+        sys_dia: dict[str, int] = {}
         for item in event.get("eventItems") or []:
             if not isinstance(item, str):
                 continue
+            for part, pattern in (("systolic", _SYSTOLIC), ("diastolic", _DIASTOLIC)):
+                m = pattern.search(item)
+                if m:
+                    sys_dia[part] = int(m.group(1))
             for key, pattern in (("height_m", _HEIGHT), ("weight_kg", _WEIGHT), ("bmi", _BMI)):
                 m = pattern.search(item)
                 if m:
                     entry = {"date": event.get("date"), "value": float(m.group(1))}
                     if entry not in out[key]:
                         out[key].append(entry)
+        if len(sys_dia) == 2:  # a reading needs both numbers
+            out["bp"].append({"date": event.get("date"), **sys_dia})
     for values in out.values():
         values.sort(key=lambda v: v["date"] or "", reverse=True)
     return out
@@ -316,3 +324,33 @@ def mark_read(msgs: list[dict[str, Any]], acts: list[dict[str, Any]], ids: set[s
     """The message list and to-do items after the given messages have been marked read."""
     return ([{**m, "read": True} if m["id"] in ids else m for m in msgs],
             [a for a in acts if a["uid"] not in {f"message-{i}" for i in ids}])
+
+
+# "Coded entry - <name> (<5 character code>) <value> <unit> [<reference range>] - <flag>; <notes>"
+_VALUE = re.compile(r"^Coded entry - (?P<name>.+?) \((?P<code>[A-Za-z0-9.]{5})\)\s+(?P<value>-?\d+(?:\.\d+)?)\s*(?P<unit>[^\s\[;]*)"
+                    r"\s*(?:\[(?P<range>[^\]]*)\])?\s*(?:-\s*(?P<flag>[A-Za-z ]+?))?\s*(?:;|$)")
+_NOT_TESTS = ("O/E - ", "Body mass index")
+
+
+def test_values(record: dict[str, Any] | None, history: int = 5) -> list[dict[str, Any]]:
+    """Every measured value in the GP record (HbA1c, ferritin, cholesterol...) with its unit, reference range,
+    whether it was flagged above or below range, and the earlier values for the same measurement. Abnormal
+    ones come first."""
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for event in ((record or {}).get("tppDcrEvents") or {}).get("data") or []:
+        for item in event.get("eventItems") or []:
+            m = _VALUE.match(re.sub(r"\s+", " ", item)) if isinstance(item, str) else None
+            if not m or m["name"].startswith(_NOT_TESTS):
+                continue
+            flag = (m["flag"] or "").lower()
+            entry = {"name": m["name"], "code": m["code"], "value": float(m["value"]), "unit": m["unit"] or None,
+                     "range": (m["range"] or "").strip() or None,
+                     "flag": "low" if "below" in flag else "high" if "above" in flag else None, "date": event.get("date")}
+            rows = by_name.setdefault(m["name"], [])
+            if not any(r["date"] == entry["date"] and r["value"] == entry["value"] for r in rows):
+                rows.append(entry)
+    out = []
+    for rows in by_name.values():
+        rows.sort(key=lambda r: r["date"] or "", reverse=True)
+        out.append({**rows[0], "previous": [{"date": r["date"], "value": r["value"]} for r in rows[1:history + 1]]})
+    return sorted(out, key=lambda v: (v["flag"] is None, v["name"]))

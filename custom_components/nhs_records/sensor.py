@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -22,6 +22,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry,
         TestResultsSensor(c, entry), LatestTestResultSensor(c, entry), NextAppointmentSensor(c, entry),
         MessagesSensor(c, entry), ActionsSensor(c, entry), AiReviewSensor(c, entry), PrescriptionsSensor(c, entry), MedicinesSensor(c, entry),
         DocumentsSensor(c, entry), HeightSensor(c, entry), WeightRecordSensor(c, entry), BmiRecordSensor(c, entry),
+        BloodPressureRecordSensor(c, entry), TestValuesSensor(c, entry),
     ])
 
 
@@ -251,3 +252,46 @@ class BmiRecordSensor(_Measurement):
 
     def __init__(self, c: NhsCoordinator, e: NhsConfigEntry) -> None:
         super().__init__(c, e, "bmi_record", "BMI (GP record)", "mdi:human")
+
+
+class BloodPressureRecordSensor(_Base):
+    """The latest blood pressure your GP practice has recorded, as "126/73". Earlier readings are in `history`."""
+
+    kind = "bp_record"
+    # A "126/73" state is text, so Home Assistant rejects it if a unit is set.
+
+    def __init__(self, c: NhsCoordinator, e: NhsConfigEntry) -> None:
+        super().__init__(c, e, "bp_record", "Blood pressure (GP record)", "mdi:heart-pulse")
+
+    @property
+    def _history(self) -> list[dict[str, Any]]:
+        return self._data["measurements"]["bp"]
+
+    @property
+    def native_value(self) -> str | None:
+        return f"{self._history[0]['systolic']}/{self._history[0]['diastolic']}" if self._history else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        latest = self._history[0] if self._history else {}
+        return {"kind": self.kind, "unit": "mmHg", "systolic": latest.get("systolic"), "diastolic": latest.get("diastolic"),
+                "recorded": latest.get("date"), "history": self._history[:20]}
+
+
+class TestValuesSensor(_ListSensor):
+    """Every measured value in the GP record (HbA1c, ferritin, cholesterol...) with its range and earlier values."""
+
+    kind = "test_values"
+
+    def __init__(self, c: NhsCoordinator, e: NhsConfigEntry) -> None:
+        super().__init__(c, e, "test_values", "Test values", "mdi:flask-outline")
+
+    @property
+    def items(self) -> list[dict[str, Any]]:
+        return self._data["test_values"]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        out = super().extra_state_attributes
+        out["out_of_range"] = sum(1 for v in self.items if v["flag"])
+        return out
