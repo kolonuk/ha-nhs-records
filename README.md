@@ -4,9 +4,9 @@
 
 See your NHS health record in Home Assistant: test results, appointments, repeat prescriptions, medicines and documents, on a page in the sidebar and as sensors you can use in automations.
 
-It signs in to the NHS App website with your own NHS login and reads your own record, the same way the website does. It's a normal integration: no add-on, no extra container.
+It signs in to the NHS App website with your own NHS login and reads your own record, the same way the website does. It's a normal integration.
 
-> Unofficial. Not made, endorsed or supported by the NHS, and the NHS can change its website at any time. Check this is fine under the terms of your own NHS account before you rely on it.
+Not affiliated with the NHS.
 
 ## What you get
 
