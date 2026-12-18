@@ -320,3 +320,19 @@ def test_unlisted_appointments_go_in_upcoming_or_past_by_time():
     out = n.with_unlisted(appts, unlisted, now=_dt(2026, 12, 18, 7, 0, tzinfo=_LONDON))
     assert [a["title"] for a in out["upcoming"]] == ["Later today", "Booked"]
     assert [a["title"] for a in out["past"]] == ["Earlier"]
+
+
+def test_dismissed_actions_are_hidden_and_forgotten_once_they_no_longer_apply():
+    acts = [{"uid": "collect-x", "summary": "a"}, {"uid": "rebook-y", "summary": "b"}, {"uid": "message-1", "summary": "c"}]
+    assert [a["uid"] for a in n.without_dismissed(acts, {"rebook-y"})] == ["collect-x", "message-1"]
+    # a dismissed item that is no longer raised (it was resolved) is dropped from the dismissed set
+    assert n.still_dismissed({"rebook-y", "gone-z"}, acts) == {"rebook-y"}
+
+
+def test_marking_messages_read_updates_the_list_and_drops_their_action_items():
+    msgs = [{"id": "1", "read": False}, {"id": "2", "read": False}, {"id": "3", "read": True}]
+    acts = [{"uid": "message-1"}, {"uid": "message-2"}, {"uid": "collect-x"}]
+    new_msgs, new_acts = n.mark_read(msgs, acts, {"1"})
+    assert [(m["id"], m["read"]) for m in new_msgs] == [("1", True), ("2", False), ("3", True)]
+    assert [a["uid"] for a in new_acts] == ["message-2", "collect-x"]
+    assert msgs[0]["read"] is False  # the originals are not changed

@@ -10,7 +10,7 @@ import aiohttp
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -56,6 +56,10 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ocr_queue: list[tuple[str, list[tuple[bytes, str]]]] = []
         self._ocr_task: asyncio.Task | None = None
         self._review_task: asyncio.Task | None = None
+        # Logging in replaces the device cookie, so a refresh and a mark-as-read must never overlap.
+        self._login_lock = asyncio.Lock()
+        self._state_store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_state")
+        self._dismissed: set[str] = set()
 
     @property
     def ai_entity(self) -> str | None:
@@ -68,33 +72,69 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if new and new != self._entry.data.get(CONF_DEVICE):
             self.hass.config_entries.async_update_entry(self._entry, data={**self._entry.data, CONF_DEVICE: new})
 
-    async def _async_update_data(self) -> dict[str, Any]:
+    async def _login(self, client: NhsClient) -> None:
         d = self._entry.data
-        client = new_client()
         try:
-            try:
-                # send_code=False: a background refresh must never text the account owner.
-                await client.begin(d[CONF_EMAIL], d[CONF_PASSWORD], d.get(CONF_DEVICE), send_code=False)
-            except NhsNeedsCode as err:
-                persistent_notification.async_create(
-                    self.hass,
-                    f"NHS login for {self._entry.title} needs a new text message code. Open Settings > Devices & "
-                    "services > NHS Records and re-authenticate.",
-                    title="NHS Records", notification_id=f"{DOMAIN}_{self._entry.entry_id}_code")
-                raise ConfigEntryAuthFailed("NHS login requires a security code") from err
-            except NhsBadCredentials as err:
-                raise ConfigEntryAuthFailed("NHS login rejected the stored email or password") from err
-            except NhsRateLimited as err:
-                raise UpdateFailed("NHS login is limiting requests; will retry at the next refresh") from err
-            finally:
-                self._remember_device(client)
-            data = await self._fetch(client)
-            self._start_background_work()
-            return data
-        except (aiohttp.ClientError, NhsError) as err:
-            raise UpdateFailed(f"NHS refresh failed: {err}") from err
+            # send_code=False: a background refresh must never text the account owner.
+            await client.begin(d[CONF_EMAIL], d[CONF_PASSWORD], d.get(CONF_DEVICE), send_code=False)
+        except NhsNeedsCode as err:
+            persistent_notification.async_create(
+                self.hass,
+                f"NHS login for {self._entry.title} needs a new text message code. Open Settings > Devices & "
+                "services > NHS Records and re-authenticate.",
+                title="NHS Records", notification_id=f"{DOMAIN}_{self._entry.entry_id}_code")
+            raise ConfigEntryAuthFailed("NHS login requires a security code") from err
+        except NhsBadCredentials as err:
+            raise ConfigEntryAuthFailed("NHS login rejected the stored email or password") from err
+        except NhsRateLimited as err:
+            raise UpdateFailed("NHS login is limiting requests; will retry at the next refresh") from err
         finally:
-            await client.close()
+            self._remember_device(client)
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        async with self._login_lock:
+            client = new_client()
+            try:
+                await self._login(client)
+                data = await self._fetch(client)
+                self._start_background_work()
+                return data
+            except (aiohttp.ClientError, NhsError) as err:
+                raise UpdateFailed(f"NHS refresh failed: {err}") from err
+            finally:
+                await client.close()
+
+    async def async_mark_messages_read(self, ids: list[str] | None = None) -> int:
+        """Mark NHS App messages as read (all unread ones if no ids are given). Returns how many were changed."""
+        unread = [m["id"] for m in (self.data or {}).get("messages", []) if not m["read"]]
+        wanted = [i for i in (ids or unread) if i in unread]
+        if not wanted:
+            return 0
+        async with self._login_lock:
+            client = new_client()
+            try:
+                try:
+                    await self._login(client)
+                except (ConfigEntryAuthFailed, UpdateFailed) as err:
+                    raise HomeAssistantError(str(err)) from err
+                for message_id in wanted:
+                    await client.mark_message_read(message_id)
+            except (aiohttp.ClientError, NhsError) as err:
+                raise HomeAssistantError(f"Could not mark the message as read: {err}") from err
+            finally:
+                await client.close()
+        msgs, acts = normalise.mark_read(self.data["messages"], self.data["actions"], set(wanted))
+        self.async_set_updated_data({**self.data, "messages": msgs, "actions": acts})
+        return len(wanted)
+
+    async def async_complete_action(self, uid: str) -> None:
+        """Tick an item off the to-do list. A message is marked read on the NHS side; anything else is just hidden."""
+        if uid.startswith("message-"):
+            await self.async_mark_messages_read([uid.removeprefix("message-")])
+            return
+        self._dismissed.add(uid)
+        await self._state_store.async_save({"dismissed": sorted(self._dismissed)})
+        self.async_set_updated_data({**self.data, "actions": normalise.without_dismissed(self.data["actions"], {uid})})
 
     async def _optional(self, call: Any, shape: Any, previous: Any) -> Any:
         """An extra section: if it fails, keep what we had rather than losing the GP record."""
@@ -127,10 +167,18 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "appointments": appointments,
             "courses": courses,
             "messages": messages,
-            "actions": normalise.actions(messages, hospital, today=dt_util.now().date(), medications=medications,
-                                         unlisted=unlisted),
+            "actions": await self._visible_actions(normalise.actions(
+                messages, hospital, today=dt_util.now().date(), medications=medications, unlisted=unlisted)),
             "updated": dt_util.utcnow().isoformat(),
         }
+
+    async def _visible_actions(self, raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The to-do items minus the ones the user has ticked off."""
+        kept = normalise.still_dismissed(self._dismissed, raw)
+        if kept != self._dismissed:
+            self._dismissed = kept
+            await self._state_store.async_save({"dismissed": sorted(kept)})
+        return normalise.without_dismissed(raw, kept)
 
     async def _documents(self, client: NhsClient, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Attach readable text to each document. Each file is downloaded once and its text cached."""
@@ -207,8 +255,9 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                                           for d in self.data["documents"]]
                 self.async_update_listeners()
 
-    async def async_load_ai_review(self) -> None:
+    async def async_load_state(self) -> None:
         self.ai_review = (await self._ai_store.async_load() or {}).get("review")
+        self._dismissed = set((await self._state_store.async_load() or {}).get("dismissed", []))
 
     async def async_ai_review(self) -> None:
         """Ask the chosen AI for a plain-English review of the record (runs in the background)."""

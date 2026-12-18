@@ -52,5 +52,21 @@
         }
       }
     }
+  },
+  "services": {
+    "mark_message_read": {
+      "name": "Mark message as read",
+      "description": "Marks an NHS App message as read, as if you had opened it. Leave the message ID empty to mark every unread message.",
+      "fields": {
+        "entity_id": {
+          "name": "NHS Records entity",
+          "description": "Any entity of the person whose messages to change."
+        },
+        "message_id": {
+          "name": "Message ID",
+          "description": "The message to mark. Empty marks all unread messages."
+        }
+      }
+    }
   }
 }

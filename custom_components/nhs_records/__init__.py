@@ -7,7 +7,10 @@ from homeassistant.components import panel_custom
 from homeassistant.components.frontend import async_remove_panel
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.core import HomeAssistant
+import voluptuous as vol
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
@@ -28,6 +31,17 @@ type NhsConfigEntry = ConfigEntry[NhsCoordinator]
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     await hass.http.async_register_static_paths(
         [StaticPathConfig(STATIC_URL, str(Path(__file__).parent / "frontend"), cache_headers=False)])
+
+    async def mark_message_read(call: ServiceCall) -> None:
+        entity = er.async_get(hass).async_get(call.data["entity_id"])
+        entry = hass.config_entries.async_get_entry(entity.config_entry_id) if entity and entity.platform == DOMAIN else None
+        if entry is None or entry.state is not ConfigEntryState.LOADED:
+            raise ServiceValidationError("Choose an entity from a loaded NHS Records person")
+        message_id = call.data.get("message_id")
+        await entry.runtime_data.async_mark_messages_read([message_id] if message_id else None)
+
+    hass.services.async_register(DOMAIN, "mark_message_read", mark_message_read, schema=vol.Schema(
+        {vol.Required("entity_id"): cv.entity_id, vol.Optional("message_id"): cv.string}))
     return True
 
 
@@ -45,7 +59,7 @@ async def _ensure_panel(hass: HomeAssistant) -> None:
 async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry) -> bool:
     coordinator = NhsCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
-    await coordinator.async_load_ai_review()
+    await coordinator.async_load_state()
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await _ensure_panel(hass)

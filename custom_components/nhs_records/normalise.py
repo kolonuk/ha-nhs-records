@@ -301,3 +301,18 @@ def measurements(record: dict[str, Any] | None) -> dict[str, list[dict[str, Any]
     for values in out.values():
         values.sort(key=lambda v: v["date"] or "", reverse=True)
     return out
+
+
+def without_dismissed(items: list[dict[str, Any]], dismissed: set[str]) -> list[dict[str, Any]]:
+    return [a for a in items if a["uid"] not in dismissed]
+
+
+def still_dismissed(dismissed: set[str], items: list[dict[str, Any]]) -> set[str]:
+    """Forget dismissals for items that are no longer raised, so the set never grows without bound."""
+    return dismissed & {a["uid"] for a in items}
+
+
+def mark_read(msgs: list[dict[str, Any]], acts: list[dict[str, Any]], ids: set[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The message list and to-do items after the given messages have been marked read."""
+    return ([{**m, "read": True} if m["id"] in ids else m for m in msgs],
+            [a for a in acts if a["uid"] not in {f"message-{i}" for i in ids}])

@@ -296,6 +296,16 @@ class NhsClient:
         return await self._app("POST", f"/v1/documents/{document_id}/download",
                                json_body={"type": file_type, "name": name}, raw=True)
 
+    async def mark_message_read(self, message_id: str) -> None:
+        """Mark one NHS App message as read (what opening it on the website does)."""
+        headers = {**self._app_headers(bearer=True), "content-type": "application/json-patch+json"}
+        async with self._http.patch(f"{self._e.app_api}/v1/api/users/me/messages/{message_id}", headers=headers,
+                                    data=json.dumps([{"op": "add", "path": "/read", "value": True}]),
+                                    timeout=TIMEOUT) as resp:
+            if resp.status in (401, 403):
+                raise NhsAuthExpired(f"HTTP {resp.status} marking a message read")
+            resp.raise_for_status()
+
     async def test_result_detail(self, result_id: str) -> str:
         data = await self._app("GET", "/v1/patient/test-result", params={"testResultId": result_id})
         return data["response"]["testResult"]

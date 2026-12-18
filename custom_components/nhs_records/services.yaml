@@ -1,0 +1,11 @@
+mark_message_read:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          integration: nhs_records
+    message_id:
+      required: false
+      selector:
+        text:

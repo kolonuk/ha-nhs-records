@@ -107,11 +107,30 @@ class NhsRecordsPanel extends HTMLElement {
       }
       case "actions":
         return this._list((a.items || []).map((x) => h("li", {}, x.summary)), "Nothing needs doing.");
-      case "messages":
-        return this._list((a.items || []).map((m) =>
-          h("li", {}, h("details", {},
+      case "messages": {
+        const items = a.items || [];
+        const unread = items.filter((m) => !m.read);
+        const mark = (btn, ids) => {
+          btn.setAttribute("disabled", "");
+          btn.textContent = "Marking...";
+          this._hass.callService("nhs_records", "mark_message_read", ids ? { entity_id: state.entity_id, message_id: ids } : { entity_id: state.entity_id });
+        };
+        let all = null;
+        if (unread.length) {
+          all = h("button", { class: "ai" }, `Mark ${unread.length} as read`);
+          all.addEventListener("click", () => mark(all));
+        }
+        return [all, this._list(items.map((m) => {
+          let one = null;
+          if (!m.read) {
+            one = h("button", { class: "ai" }, "Mark as read");
+            one.addEventListener("click", () => mark(one, m.id));
+          }
+          return h("li", {}, h("details", {},
             h("summary", {}, m.read ? "" : h("b", {}, "NEW "), h("b", {}, this._date(m.date)), " ", m.sender || "Message"),
-            h("pre", {}, m.body || "")))), "No messages.");
+            h("pre", {}, m.body || ""), one));
+        }), "No messages.")];
+      }
       case "appointments":
         return [
           h("h3", {}, "Upcoming"),
