@@ -1,56 +1,61 @@
 # NHS Records for Home Assistant
 
-Brings your NHS test results into Home Assistant, so you can see them on a dashboard without opening the NHS App.
+<img src="custom_components/nhs_records/brand/icon.png" width="96" align="right" alt="">
 
-It's a normal custom integration: install it, add it from Settings, type in the text message code once. There's no extra container, no browser and no add-on.
+See your NHS health record in Home Assistant: test results, appointments, repeat prescriptions, medicines and documents, on a page in the sidebar and as sensors you can use in automations.
 
-It's early. Test results work and have been checked against a real NHS account. Appointments, repeat prescriptions and letters are next.
+It signs in to the NHS App website with your own NHS login and reads your own record, the same way the website does. It's a normal integration: no add-on, no extra container.
 
-## What it does, and what it doesn't
-
-You log in with your own NHS login. The integration signs in the way the NHS App website does, then reads your record using the same requests the website makes. It doesn't get around any security: it needs your own email, password and text message code, and it only ever sees your own record.
-
-It is not made, endorsed or supported by the NHS. The NHS can change how its website works at any time and that could break it. Please check this is acceptable under the terms of your own NHS account before relying on it.
+> Unofficial. Not made, endorsed or supported by the NHS, and the NHS can change its website at any time. Check this is fine under the terms of your own NHS account before you rely on it.
 
 ## What you get
 
-For each person you link:
+- An **NHS** page in the Home Assistant sidebar with everything below, for each person you link.
+- Sensors for each person:
 
-- `sensor.nhs_<name>_test_results`: how many results are on record, with the list (date, description and the result text) in the `results` attribute.
-- `sensor.nhs_<name>_latest_test_result`: the newest result.
-- An example dashboard in `dashboards/`.
+  | Sensor | Shows |
+  | --- | --- |
+  | Test results | How many, with the list and result text |
+  | Latest test result | The newest one |
+  | Next appointment | When your next GP appointment is |
+  | Repeat prescriptions | Your repeat medicines and when they're next due |
+  | Current medicines | What you're currently prescribed |
+  | Documents | Letters and documents on your record |
 
-It refreshes once a day by default. You can change that (1 to 168 hours) under Configure on the integration.
+- A **health calendar** for each person with appointments and test results in Home Assistant's calendar.
+
+Several people can be linked, each to their own Home Assistant person.
 
 ## Install
 
-With [HACS](https://hacs.xyz): HACS, three-dot menu, Custom repositories, add `https://github.com/kolonuk/ha-nhs-records` as an Integration, then download it and restart Home Assistant.
+**With [HACS](https://hacs.xyz):** open HACS, then the three-dot menu, then Custom repositories. Add `https://github.com/kolonuk/ha-nhs-records` as type Integration. Search for NHS Records, download it, and restart Home Assistant.
 
-By hand: copy `custom_components/nhs_records` into your Home Assistant `custom_components` folder and restart.
+**By hand:** copy `custom_components/nhs_records` into your Home Assistant `custom_components` folder and restart.
 
-Then go to Settings, Devices & services, Add integration, NHS Records. Pick the person, enter their NHS login email and password, then the 6-digit code NHS texts you. You only do this once per person; after that Home Assistant is trusted for about a year and signs in with just the password. Full steps and troubleshooting are in [docs/install.md](docs/install.md).
+## Set up
 
-## How the login works
+1. Go to Settings, Devices & services, Add integration, NHS Records.
+2. Pick the person, then enter their NHS login email and password.
+3. Enter the 6-digit code NHS texts to that person's phone.
 
-NHS login can trust a device after you enter a text message code once. It hands back a "remember this device" cookie, and it swaps that cookie for a new one every time it's used. So on every refresh the integration signs in, receives the new cookie, and stores it straight away. It never asks for a text message on its own: if NHS stops trusting the device, Home Assistant shows a re-authentication prompt instead, and you enter a new code there.
+That's it. You enter the code once per person: after that Home Assistant is trusted by the NHS for about a year, and signs in with just the password.
 
-NHS login limits how many text message codes can be requested in a short time. If you hit that, wait 15 minutes.
+It refreshes once a day. To change that, open the integration and select Configure; you can pick anything from every hour to once a week.
+
+## Good to know
+
+- **Text messages.** Only setting up and re-authenticating send a text. A normal refresh never does. If the NHS stops trusting Home Assistant, you'll get a prompt to re-authenticate and enter a new code.
+- **Too many texts.** NHS login limits how many codes you can ask for. If you see that message, wait 15 minutes.
+- **Wrong password message.** Check you can sign in at [nhsapp.service.nhs.uk](https://www.nhsapp.service.nhs.uk) with the same details. Errors are written to the Home Assistant log (search for `nhs_records`).
+- **Updating.** In HACS, update when a new release shows up, then restart Home Assistant.
 
 ## Privacy
 
-Your NHS password, the device cookie and your results are kept by Home Assistant in its `.storage` folder, which Home Assistant doesn't encrypt. Look after your backups. The integration only talks to NHS servers, and nothing is sent anywhere else.
+Your NHS password, a device token and your record are stored by Home Assistant, which doesn't encrypt its storage, so look after your backups. Anyone who can log in to your Home Assistant can see the NHS page and sensors. Nothing is sent anywhere except to NHS servers.
 
-## Development
+## Developers
 
-```
-./tests/run.sh
-```
-
-runs the unit tests in a container. Most of what matters here can only be checked against the real NHS service, so there is also a live test in `tests/live`. It is skipped unless you give it your own credentials and a trusted device cookie, and it needs the Home Assistant pytest plugin switched off (`-p no:homeassistant`) so it's allowed to use the network. NHS replaces the device cookie on every use, so the test writes the new one to a file you name.
-
-## Releases
-
-Versions are `MAJOR.MM`, for example `0.01`, `0.02` up to `0.99`, then `1.00`. A release is made by running the Release workflow by hand from the Actions tab: leave the version blank for the next minor, or type a version such as `1.00` to start a new major one. HACS installs from releases, so commits to `main` only reach people once a release is published.
+See [docs/development.md](docs/development.md).
 
 ## Licence
 

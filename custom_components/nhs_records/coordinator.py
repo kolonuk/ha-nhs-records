@@ -14,6 +14,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from . import normalise
 from .const import CONF_DEVICE, CONF_EMAIL, CONF_INTERVAL_HOURS, CONF_PASSWORD, DEFAULT_INTERVAL_HOURS, DOMAIN
 from .nhs_client import (
     NhsAuthExpired, NhsBadCredentials, NhsClient, NhsError, NhsNeedsCode, NhsRateLimited, new_client,
@@ -65,10 +66,24 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         finally:
             await client.close()
 
+    async def _optional(self, call: Any, shape: Any, previous: Any) -> Any:
+        """An extra section: if it fails, keep what we had rather than losing the GP record."""
+        try:
+            return shape(await call())
+        except (aiohttp.ClientError, NhsError) as err:
+            _LOGGER.warning("Could not refresh part of the NHS record: %s", err)
+            return previous
+
     async def _fetch(self, client: NhsClient) -> dict[str, Any]:
         record = await client.record()
+        prev = self.data or {}
         return {
             "test_results": await self._results(client, record.get("testResults", {}).get("data", [])),
+            "medications": normalise.medications((record.get("medications") or {}).get("data")),
+            "documents": normalise.documents((record.get("documents") or {}).get("data")),
+            "appointments": await self._optional(client.appointments, normalise.appointments,
+                                                 prev.get("appointments", normalise.appointments(None))),
+            "courses": await self._optional(client.courses, normalise.courses, prev.get("courses", [])),
             "updated": dt_util.utcnow().isoformat(),
         }
 

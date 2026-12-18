@@ -1,14 +1,45 @@
 """NHS Records: link NHS App accounts and expose their records in Home Assistant."""
 from __future__ import annotations
 
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from pathlib import Path
 
+from homeassistant.components import panel_custom
+from homeassistant.components.frontend import async_remove_panel
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
+
+from .const import DOMAIN
 from .coordinator import NhsCoordinator
 
-PLATFORMS = ["sensor"]
+PLATFORMS = ["sensor", "calendar"]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+PANEL_PATH = "nhs-records"
+STATIC_URL = "/nhs_records_static"
+_PANEL_KEY = f"{DOMAIN}_panel"
 
 type NhsConfigEntry = ConfigEntry[NhsCoordinator]
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(STATIC_URL, str(Path(__file__).parent / "frontend"), cache_headers=False)])
+    return True
+
+
+async def _ensure_panel(hass: HomeAssistant) -> None:
+    if hass.data.get(_PANEL_KEY):
+        return
+    version = (await async_get_integration(hass, DOMAIN)).version  # busts the browser cache after an update
+    await panel_custom.async_register_panel(
+        hass, webcomponent_name="nhs-records-panel", frontend_url_path=PANEL_PATH,
+        module_url=f"{STATIC_URL}/nhs-records-panel.js?v={version}", sidebar_title="NHS",
+        sidebar_icon="mdi:heart-pulse", require_admin=False)
+    hass.data[_PANEL_KEY] = True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry) -> bool:
@@ -16,8 +47,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry) -> bool:
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await _ensure_panel(hass)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: NhsConfigEntry) -> bool:
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    others = [e for e in hass.config_entries.async_entries(DOMAIN)
+              if e.entry_id != entry.entry_id and e.state is ConfigEntryState.LOADED]
+    if unloaded and not others and hass.data.pop(_PANEL_KEY, None):
+        async_remove_panel(hass, PANEL_PATH)
+    return unloaded

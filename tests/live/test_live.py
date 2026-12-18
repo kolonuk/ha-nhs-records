@@ -33,6 +33,8 @@ async def test_trusted_login_then_read_record_for_real():
         results = record["testResults"]["data"]
         assert isinstance(results, list) and results, "expected at least one test result"
         assert isinstance(await client.test_result_detail(results[0]["id"]), str)
+        assert "upcomingAppointments" in await client.appointments()
+        assert isinstance((await client.courses())["courses"], list)
 
 
 async def test_wrong_password_is_reported_as_wrong_password_for_real():

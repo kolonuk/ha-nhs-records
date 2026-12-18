@@ -9,7 +9,8 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlowWithReload
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
-    EntitySelector, EntitySelectorConfig, TextSelector, TextSelectorConfig, TextSelectorType,
+    EntitySelector, EntitySelectorConfig, NumberSelector, NumberSelectorConfig, NumberSelectorMode,
+    TextSelector, TextSelectorConfig, TextSelectorType,
 )
 
 from .const import (
@@ -135,8 +136,9 @@ class NhsRecordsConfigFlow(ConfigFlow, domain=DOMAIN):
 class NhsRecordsOptionsFlow(OptionsFlowWithReload):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            return self.async_create_entry(data={CONF_INTERVAL_HOURS: int(user_input[CONF_INTERVAL_HOURS])})
         current = self.config_entry.options.get(CONF_INTERVAL_HOURS, DEFAULT_INTERVAL_HOURS)
-        schema = vol.Schema({vol.Required(CONF_INTERVAL_HOURS, default=current): vol.All(
-            vol.Coerce(int), vol.Range(min=MIN_INTERVAL_HOURS, max=MAX_INTERVAL_HOURS))})
+        schema = vol.Schema({vol.Required(CONF_INTERVAL_HOURS, default=current): NumberSelector(NumberSelectorConfig(
+            min=MIN_INTERVAL_HOURS, max=MAX_INTERVAL_HOURS, step=1, mode=NumberSelectorMode.BOX,
+            unit_of_measurement="hours"))})
         return self.async_show_form(step_id="init", data_schema=schema)

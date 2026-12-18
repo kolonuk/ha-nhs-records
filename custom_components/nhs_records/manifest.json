@@ -4,6 +4,9 @@
   "codeowners": [],
   "config_flow": true,
   "dependencies": [
+    "frontend",
+    "http",
+    "panel_custom",
     "person"
   ],
   "documentation": "https://github.com/kolonuk/ha-nhs-records",

@@ -39,8 +39,12 @@
     "step": {
       "init": {
         "title": "NHS Records options",
+        "description": "How often to fetch this person's record from the NHS. Once a day (24 hours) is plenty for most people; every refresh makes a few requests to NHS services.",
         "data": {
-          "interval_hours": "Refresh every (hours)"
+          "interval_hours": "Refresh every"
+        },
+        "data_description": {
+          "interval_hours": "Number of hours between refreshes, from 1 to 168 (one week)."
         }
       }
     }

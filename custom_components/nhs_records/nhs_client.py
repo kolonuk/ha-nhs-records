@@ -265,6 +265,14 @@ class NhsClient:
     async def record(self) -> dict[str, Any]:
         return (await self._app("GET", "/v1/patient/my-record"))["response"]
 
+    async def appointments(self) -> dict[str, Any]:
+        """GP appointments (needs the GP session opened at login)."""
+        return await self._app("GET", "/v1/patient/appointments")
+
+    async def courses(self) -> dict[str, Any]:
+        """Repeat prescription courses."""
+        return await self._app("GET", "/v1/patient/courses")
+
     async def test_result_detail(self, result_id: str) -> str:
         data = await self._app("GET", "/v1/patient/test-result", params={"testResultId": result_id})
         return data["response"]["testResult"]
