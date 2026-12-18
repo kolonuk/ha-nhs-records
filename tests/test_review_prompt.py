@@ -1,3 +1,5 @@
+from datetime import date as _date
+
 from custom_components.nhs_records import ai
 
 DATA = {
@@ -76,8 +78,6 @@ def test_cancelled_appointments_are_labelled_in_the_prompt():
     d = {**DATA, "appointments": {"upcoming": [{"start": "2026-12-18T09:35:00+00:00", "title": "GP appointment", "status": "cancelled"}], "past": []}}
     assert "GP appointment (cancelled)" in ai.build_review_prompt(d, today="2026-12-18")
 
-
-from datetime import date as _date
 
 
 def test_a_sensor_is_described_by_today_yesterday_and_two_days_ago():

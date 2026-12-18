@@ -162,6 +162,7 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "test_results": await self._results(client, record.get("testResults", {}).get("data", [])),
             "medications": medications,
             "measurements": normalise.measurements(record),
+            "test_values": normalise.test_values(record),
             "documents": await self._documents(client, normalise.documents((record.get("documents") or {}).get("data"))),
             "gp_appointments": gp,
             "hospital": hospital,

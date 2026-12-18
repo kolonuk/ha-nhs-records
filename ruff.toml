@@ -1,0 +1,16 @@
+target-version = "py313"
+line-length = 160
+
+[lint]
+# Real mistakes only (errors, undefined names, unused code, likely bugs, outdated syntax); no style churn.
+select = ["E4", "E7", "E9", "F", "B", "UP", "ASYNC", "PL", "PERF"]
+ignore = [
+  "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR2004",  # complexity and "magic number" opinions
+  "B904",     # re-raising inside except without from: this code does it deliberately in places
+  "UP040",    # keep the `type X = ...` alias form only where Home Assistant's own style uses it
+  "PERF401",  # "use list.extend" is a style preference here, not a bug
+]
+
+[lint.per-file-ignores]
+"tests/*" = ["PLC0415"]
+"custom_components/nhs_records/*" = ["PLC0415"]  # a few imports are deliberately lazy (recorder, ai_task, http session)

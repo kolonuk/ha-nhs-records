@@ -1,3 +1,7 @@
+from datetime import date as _date
+from datetime import datetime as _dt
+from zoneinfo import ZoneInfo
+
 from custom_components.nhs_records import normalise as n
 
 
@@ -151,75 +155,6 @@ def test_course_status_and_last_issue_date_are_read_from_the_details_text():
     assert other["status"] == "Requested" and other["last_issued"] is None
 
 
-def test_messages_are_listed_newest_first_and_removed_ones_dropped():
-    out = n.messages({"messages": [
-        {"id": "m1", "sender": "GP SURGERY", "sentTime": "2026-12-10T09:00:00Z", "body": "Old", "read": True, "flagged": False, "removed": False},
-        {"id": "m2", "sender": "HOSPITAL", "sentTime": "2026-12-12T09:00:00Z", "body": "New", "read": False, "flagged": True, "removed": False},
-        {"id": "m3", "sender": "X", "sentTime": "2026-12-13T09:00:00Z", "body": "Gone", "read": False, "flagged": False, "removed": True},
-    ]})
-    assert [m["id"] for m in out] == ["m2", "m1"]
-    assert out[0] == {"id": "m2", "sender": "HOSPITAL", "date": "2026-12-12T09:00:00Z", "body": "New", "read": False, "flagged": True}
-    assert n.messages(None) == [] and n.messages({}) == []
-
-
-def test_hospital_appointments_attachments_and_status_are_flattened():
-    out = n.hospital({
-        "upcomingAppointments": [{"id": "h1", "dateTime": "2027-02-01T10:00:00", "status": "booked", "location": "Ward 3",
-                                  "specialty": "Cardiology", "provider": "Example NHS Trust", "actionRequired": False}],
-        "historicalAppointments": [{"id": "h2", "dateTime": "2026-11-01T10:00:00", "status": "cancelled", "location": "Clinic",
-                                    "specialty": "Sleep medicine", "provider": "Example NHS Trust", "actionRequired": False}],
-        "attachments": [{"id": "a1", "type": "document", "status": "unread", "description": "Clinic letter",
-                         "startDateTime": "2026-12-01T00:00:00", "organisation": "Example NHS Trust", "actionRequired": True}],
-    })
-    assert out["upcoming"][0] == {"id": "h1", "start": "2027-02-01T10:00:00", "end": None, "title": "Cardiology",
-                                  "session": "Example NHS Trust", "location": "Ward 3", "source": "hospital",
-                                  "status": "booked", "action_required": False}
-    assert out["past"][0]["status"] == "cancelled" and out["past"][0]["title"] == "Sleep medicine"
-    assert out["attachments"] == [{"id": "a1", "type": "document", "status": "unread", "description": "Clinic letter",
-                                   "date": "2026-12-01T00:00:00", "organisation": "Example NHS Trust", "action_required": True}]
-    assert n.hospital(None) == {"upcoming": [], "past": [], "attachments": []}
-
-
-def test_hospital_and_gp_appointments_merge_newest_first():
-    gp = {"upcoming": [{"start": "2027-01-05T09:00:00", "title": "GP"}], "past": [{"start": "2026-12-14T12:00:00", "title": "GP past"}]}
-    hosp = {"upcoming": [{"start": "2027-01-02T09:00:00", "title": "Hosp"}], "past": [{"start": "2026-12-20T12:00:00", "title": "Hosp past"}], "attachments": []}
-    out = n.merge_appointments(gp, hosp)
-    assert [a["title"] for a in out["upcoming"]] == ["Hosp", "GP"]          # soonest first
-    assert [a["title"] for a in out["past"]] == ["Hosp past", "GP past"]    # most recent first
-
-
-def test_actions_unread_messages_unread_documents_and_cancelled_appointments():
-    from datetime import date
-    messages = [{"id": "m1", "sender": "GP SURGERY", "body": "Please book a review", "read": False},
-                {"id": "m2", "sender": "OTHER", "body": "Seen", "read": True}]
-    hospital = {"attachments": [{"id": "a1", "type": "document", "status": "unread", "description": "Clinic letter", "action_required": True},
-                                {"id": "a2", "type": "document", "status": "read", "description": "Old", "action_required": False}],
-                "upcoming": [],
-                "past": [{"id": "h2", "start": "2026-11-20T10:00:00", "title": "Sleep medicine", "status": "cancelled"},
-                         {"id": "h3", "start": "2026-11-21T10:00:00", "title": "Dental", "status": "fulfilled"},
-                         {"id": "h4", "start": "2025-01-01T10:00:00", "title": "Ancient", "status": "cancelled"}]}
-    items = n.actions(messages, hospital, today=date(2026, 12, 18))
-    assert [i["uid"] for i in items] == ["rebook-h2", "document-a1", "message-m1"]
-    assert items[0]["summary"] == "Rebook: Sleep medicine (cancelled 20 Nov 2026)"
-    assert items[1]["summary"] == "New hospital document: Clinic letter"
-    assert items[2]["summary"] == "Read message from GP SURGERY" and items[2]["description"] == "Please book a review"
-
-
-def test_a_cancelled_appointment_that_has_been_rebooked_is_not_an_action():
-    from datetime import date
-    hospital = {"attachments": [], "upcoming": [{"id": "u", "start": "2027-01-10T10:00:00", "title": "Sleep medicine", "status": "booked"}],
-                "past": [{"id": "h2", "start": "2026-11-20T10:00:00", "title": "Sleep medicine", "status": "cancelled"}]}
-    assert n.actions([], hospital, today=date(2026, 12, 18)) == []
-
-
-def test_course_status_and_last_issue_date_are_read_from_the_details_text():
-    details = "28 tablet - ONE tablet to be taken ONCE a day Last Issued: 24 Nov 2026 Last requested 24 Nov 26, status Issued"
-    c = n.courses({"courses": [{"id": "c1", "name": "Medicine", "details": details, "lastIssueDate": None}]})[0]
-    assert c["status"] == "Issued" and c["last_issued"] == "2026-11-24"
-    other = n.courses({"courses": [{"id": "c2", "name": "M", "details": "Requested on 1 Dec 26, status Requested"}]})[0]
-    assert other["status"] == "Requested" and other["last_issued"] is None
-
-
 
 
 def test_height_weight_and_bmi_are_read_from_gp_event_entries_newest_first():
@@ -241,12 +176,10 @@ def test_height_weight_and_bmi_are_read_from_gp_event_entries_newest_first():
 
 
 def test_measurements_tolerate_a_record_without_events():
-    assert n.measurements({}) == {"height_m": [], "weight_kg": [], "bmi": []}
-    assert n.measurements({"tppDcrEvents": {"data": [{"date": "d", "eventItems": [None, 5]}]}}) == {"height_m": [], "weight_kg": [], "bmi": []}
+    assert n.measurements({}) == {"height_m": [], "weight_kg": [], "bmi": [], "bp": []}
+    assert n.measurements({"tppDcrEvents": {"data": [{"date": "d", "eventItems": [None, 5]}]}}) == {"height_m": [], "weight_kg": [], "bmi": [], "bp": []}
 
 
-from datetime import date as _date, datetime as _dt, timezone as _tz, timedelta as _td
-from zoneinfo import ZoneInfo
 
 _LONDON = ZoneInfo("Europe/London")
 _NO_HOSP = {"attachments": [], "upcoming": [], "past": []}
@@ -336,3 +269,60 @@ def test_marking_messages_read_updates_the_list_and_drops_their_action_items():
     assert [(m["id"], m["read"]) for m in new_msgs] == [("1", True), ("2", False), ("3", True)]
     assert [a["uid"] for a in new_acts] == ["message-2", "collect-x"]
     assert msgs[0]["read"] is False  # the originals are not changed
+
+
+def test_blood_pressure_readings_pair_systolic_and_diastolic_from_the_same_visit():
+    record = {"tppDcrEvents": {"data": [
+        {"date": "2026-09-28T10:11:55+00:00", "eventItems": [
+            "Coded entry - O/E - Diastolic BP reading (246A.) 73 mmHg",
+            "Coded entry - O/E - Systolic BP reading (2469.) 126 mmHg; O/E - blood pressure reading ; Interpretation: Within normal range",
+            "Blood pressure - 126 / 73 mmHg O/E - blood pressure reading"]},
+        {"date": "2026-04-27T09:00:00+00:00", "eventItems": [
+            "Coded entry - O/E - Systolic BP reading (2469.) 139 mmHg", "Coded entry - O/E - Diastolic BP reading (246A.) 90 mmHg"]},
+        {"date": "2026-01-01T09:00:00+00:00", "eventItems": ["Coded entry - O/E - Systolic BP reading (2469.) 120 mmHg"]},  # no diastolic: not a reading
+    ]}}
+    out = n.measurements(record)["bp"]
+    assert out == [{"date": "2026-09-28T10:11:55+00:00", "systolic": 126, "diastolic": 73},
+                   {"date": "2026-04-27T09:00:00+00:00", "systolic": 139, "diastolic": 90}]
+    assert n.measurements({})["bp"] == []
+
+
+def _events():
+    return {"tppDcrEvents": {"data": [
+        {"date": "2026-12-14T10:00:00+00:00", "eventItems": [
+            "Coded entry - Haemoglobin A1c level - IFCC standardised (XaPbt) 36 mmol/mol [20 - 41]",
+            "Coded entry - Serum ferritin level (XE24r) 29 ng/ml [30 - 336] - Below low reference limit",
+            "Coded entry - Serum triglyceride levels (XE2q9) 1.89 mmol/L [0 - 1.69] - Above high reference limit",
+            "Coded entry - Serum alanine aminotransferase level (XaLJx) 34 iu/L [< 50]",
+            "Coded entry - Calculated LDL cholesterol level (XaIp4) 2.7 mmol/L; Please note new LDL calculated from 17/09/2025.",
+            "Coded entry - Blood film microscopy (X77bL)",                       # no value: skipped
+            "Coded entry - O/E - height (229..) 1.71 m",                          # handled as a measurement, not a test
+            "Coded entry - Body mass index - observation (22K..) 33.51 Kg/m²"]},
+        {"date": "2026-06-03T10:00:00+00:00", "eventItems": [
+            "Coded entry - Haemoglobin A1c level - IFCC standardised (XaPbt) 62 mmol/mol [20 - 41] - Above high reference limit"]},
+        {"date": "2026-01-10T10:00:00+00:00", "eventItems": [
+            "Coded entry - Haemoglobin A1c level - IFCC standardised (XaPbt) 58 mmol/mol [20 - 41] - Above high reference limit"]},
+    ]}}
+
+
+def test_test_values_are_read_with_unit_range_flag_and_earlier_values():
+    out = {v["name"]: v for v in n.test_values(_events())}
+    h = out["Haemoglobin A1c level - IFCC standardised"]
+    assert (h["value"], h["unit"], h["range"], h["flag"], h["date"][:10]) == (36.0, "mmol/mol", "20 - 41", None, "2026-12-14")
+    assert h["previous"] == [{"date": "2026-06-03T10:00:00+00:00", "value": 62.0}, {"date": "2026-01-10T10:00:00+00:00", "value": 58.0}]
+    assert out["Serum ferritin level"]["flag"] == "low" and out["Serum ferritin level"]["range"] == "30 - 336"
+    assert out["Serum triglyceride levels"]["flag"] == "high"
+    assert out["Serum alanine aminotransferase level"]["range"] == "< 50" and out["Serum alanine aminotransferase level"]["flag"] is None
+    assert out["Calculated LDL cholesterol level"]["value"] == 2.7 and out["Calculated LDL cholesterol level"]["range"] is None
+
+
+def test_test_values_leave_out_measurements_and_entries_without_a_number():
+    names = [v["name"] for v in n.test_values(_events())]
+    assert not any("height" in x or "Body mass" in x or "film" in x for x in names)
+
+
+def test_abnormal_test_values_come_first_then_alphabetical():
+    names = [v["name"] for v in n.test_values(_events())]
+    assert names[:2] == ["Serum ferritin level", "Serum triglyceride levels"]
+    assert names[2:] == sorted(names[2:])
+    assert n.test_values({}) == []

@@ -7,6 +7,7 @@ const SECTIONS = [
   ["messages", "Messages"],
   ["bmi_record", "Body measurements (GP record)"],
   ["test_results", "Test results"],
+  ["test_values", "Test values (with earlier readings)"],
   ["documents", "Documents and letters"],
   ["prescriptions", "Repeat prescriptions"],
   ["medicines", "Current medicines"],
@@ -88,11 +89,21 @@ class NhsRecordsPanel extends HTMLElement {
     switch (kind) {
       case "bmi_record": {
         const v = (st, unit, dp) => (st && !isNaN(Number(st.state)) ? `${Number(st.state).toFixed(dp)} ${unit}` : null);
-        const parts = [v(person.kinds.height, "cm", 0) && `Height ${v(person.kinds.height, "cm", 0)}`,
+        const bp = person.kinds.bp_record && person.kinds.bp_record.state.includes("/") ? `Blood pressure ${person.kinds.bp_record.state} mmHg` : null;
+        const parts = [bp, v(person.kinds.height, "cm", 0) && `Height ${v(person.kinds.height, "cm", 0)}`,
                        v(person.kinds.weight_record, "kg", 1) && `Weight ${v(person.kinds.weight_record, "kg", 1)}`,
                        v(state, "", 1) && `BMI ${v(state, "", 1)}`].filter(Boolean);
         return parts.length ? [h("p", {}, parts.join("  |  ")),
           a.recorded ? h("div", { class: "updated" }, `Last recorded ${this._date(a.recorded)}`) : null] : h("p", { class: "empty" }, "No measurements recorded.");
+      }
+      case "test_values": {
+        const row = (x) => h("li", {}, h("b", {}, x.name), ` ${x.value} ${x.unit || ""}`,
+          x.range ? ` [${x.range}]` : "", x.flag ? h("b", {}, ` ${x.flag.toUpperCase()}`) : "",
+          h("span", { class: "updated" }, ` (${this._date(x.date)}${(x.previous || []).length ? ", earlier " + x.previous.slice(0, 3).map((p) => p.value).join(", ") : ""})`));
+        const items = a.items || [];
+        const odd = items.filter((x) => x.flag), rest = items.filter((x) => !x.flag);
+        return [h("h3", {}, "Out of range"), this._list(odd.map(row), "Nothing is outside its reference range."),
+          rest.length ? h("details", {}, h("summary", {}, `Everything else (${rest.length})`), h("ul", {}, rest.map(row))) : null];
       }
       case "ai_review": {
         if (!a.enabled) return h("p", { class: "empty" }, "Off. Choose an AI helper under Configure on the integration to turn this on.");
