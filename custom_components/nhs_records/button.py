@@ -3,13 +3,11 @@ from __future__ import annotations
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import NhsConfigEntry
-from .const import DOMAIN
 from .coordinator import NhsCoordinator
+from .entity import NhsEntity
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry,
@@ -17,16 +15,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry,
     async_add_entities([NhsAiReviewButton(entry.runtime_data, entry), NhsMarkReadButton(entry.runtime_data, entry)])
 
 
-class NhsAiReviewButton(CoordinatorEntity[NhsCoordinator], ButtonEntity):
-    _attr_has_entity_name = True
+class NhsAiReviewButton(NhsEntity, ButtonEntity):
     _attr_name = "Review with AI"
     _attr_icon = "mdi:robot-outline"
 
     def __init__(self, coordinator: NhsCoordinator, entry: NhsConfigEntry) -> None:
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}_ai_review_button"
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.entry_id)}, name=f"NHS {entry.title}",
-                                            manufacturer="NHS")
+        super().__init__(coordinator, entry, "ai_review_button")
 
     @property
     def available(self) -> bool:
@@ -36,16 +30,12 @@ class NhsAiReviewButton(CoordinatorEntity[NhsCoordinator], ButtonEntity):
         await self.coordinator.async_ai_review()
 
 
-class NhsMarkReadButton(CoordinatorEntity[NhsCoordinator], ButtonEntity):
-    _attr_has_entity_name = True
+class NhsMarkReadButton(NhsEntity, ButtonEntity):
     _attr_name = "Mark all messages as read"
     _attr_icon = "mdi:email-check-outline"
 
     def __init__(self, coordinator: NhsCoordinator, entry: NhsConfigEntry) -> None:
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}_mark_read_button"
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.entry_id)}, name=f"NHS {entry.title}",
-                                            manufacturer="NHS")
+        super().__init__(coordinator, entry, "mark_read_button")
 
     @property
     def available(self) -> bool:

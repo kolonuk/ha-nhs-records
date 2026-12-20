@@ -74,6 +74,16 @@ def _pkce() -> tuple[str, str]:
     return verifier, challenge_for(verifier)
 
 
+MESSAGE_PAGE = 50
+MAX_MESSAGES = 1000  # a safety stop; the NHS App keeps far fewer than this
+
+
+def next_message_index(index: int, page: dict[str, Any]) -> int | None:
+    """Where the next page of messages starts, or None when there are no more. `index` is an offset."""
+    got = len(page.get("messages") or [])
+    return index + got if page.get("canLoadMore") and got else None
+
+
 def _query(url: str) -> dict[str, str]:
     return dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))
 
@@ -282,9 +292,16 @@ class NhsClient:
         return await self._app("GET", "/v1/SecondaryCare/summary/", base=self._e.secondary_care)
 
     async def messages(self) -> dict[str, Any]:
-        """NHS App messages, with their full text. Read-only: never opens a message, so nothing is marked read."""
-        return await self._app("GET", "/v2/api/users/me/messages",
-                               params={"index": "0", "count": "50", "isRemoved": "false"}, bearer=True)
+        """All NHS App messages, with their full text, a page at a time. Read-only: never opens a message,
+        so nothing is marked read."""
+        messages: list[dict[str, Any]] = []
+        index: int | None = 0
+        while index is not None and index < MAX_MESSAGES:
+            page = await self._app("GET", "/v2/api/users/me/messages", bearer=True,
+                                   params={"index": str(index), "count": str(MESSAGE_PAGE), "isRemoved": "false"})
+            messages += page.get("messages") or []
+            index = next_message_index(index, page)
+        return {"messages": messages}
 
     async def document_type(self, document_id: str, extension: str | None) -> str:
         """Open a document the way the website does; returns its real file type (letters report "doc")."""

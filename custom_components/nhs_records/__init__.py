@@ -17,6 +17,7 @@ from homeassistant.loader import async_get_integration
 
 from .const import DOMAIN
 from .coordinator import NhsCoordinator
+from .device import remove_device
 
 PLATFORMS = ["sensor", "calendar", "todo", "button"]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -58,8 +59,9 @@ async def _ensure_panel(hass: HomeAssistant) -> None:
 
 async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry) -> bool:
     coordinator = NhsCoordinator(hass, entry)
-    await coordinator.async_config_entry_first_refresh()
+    # Saved state first: the first refresh needs the ticked-off to-do items, or they come back after a restart.
     await coordinator.async_load_state()
+    await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await _ensure_panel(hass)
@@ -73,3 +75,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: NhsConfigEntry) -> bool
     if unloaded and not others and hass.data.pop(_PANEL_KEY, None):
         async_remove_panel(hass, PANEL_PATH)
     return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: NhsConfigEntry) -> None:
+    """Delete everything kept for this person: the device cookie and the cached record."""
+    from homeassistant.helpers.storage import Store
+
+    await remove_device(hass, entry.entry_id)
+    for name in ("details", "documents", "ai", "state"):
+        await Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_{name}").async_remove()

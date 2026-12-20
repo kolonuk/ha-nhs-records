@@ -6,14 +6,12 @@ from typing import Any
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from . import NhsConfigEntry
-from .const import DOMAIN
 from .coordinator import NhsCoordinator
+from .entity import NhsEntity
 from .sensor import to_datetime
 
 
@@ -49,16 +47,12 @@ def _start_as_datetime(event: CalendarEvent) -> datetime:
     return s if isinstance(s, datetime) else datetime.combine(s, datetime.min.time(), dt_util.get_default_time_zone())
 
 
-class NhsCalendar(CoordinatorEntity[NhsCoordinator], CalendarEntity):
-    _attr_has_entity_name = True
+class NhsCalendar(NhsEntity, CalendarEntity):
     _attr_name = "Health calendar"
     _attr_icon = "mdi:calendar-heart"
 
     def __init__(self, coordinator: NhsCoordinator, entry: NhsConfigEntry) -> None:
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}_calendar"
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.entry_id)}, name=f"NHS {entry.title}",
-                                            manufacturer="NHS")
+        super().__init__(coordinator, entry, "calendar")
 
     @property
     def event(self) -> CalendarEvent | None:

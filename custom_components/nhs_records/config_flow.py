@@ -17,10 +17,19 @@ from .const import (
     CONF_AI_ENTITY, CONF_DEVICE, CONF_EXTRA_ENTITIES, CONF_EMAIL, CONF_INTERVAL_HOURS, CONF_PASSWORD, CONF_PERSON,
     DEFAULT_INTERVAL_HOURS, DOMAIN, MAX_INTERVAL_HOURS, MIN_INTERVAL_HOURS,
 )
+from .device import load_device, save_device
 from .nhs_client import NhsBadCode, NhsBadCredentials, NhsClient, NhsError, NhsRateLimited, new_client
 
 _LOGGER = logging.getLogger(__name__)
 MAX_CODE_ATTEMPTS = 3
+
+
+def reauth_data(stored: dict[str, Any], new_password: str | None) -> dict[str, Any]:
+    """The details to sign in with again: the stored ones, with the password replaced only if a new one was typed."""
+    data = dict(stored)
+    if new_password and new_password.strip():
+        data[CONF_PASSWORD] = new_password
+    return data
 
 
 class NhsRecordsConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -76,7 +85,10 @@ class NhsRecordsConfigFlow(ConfigFlow, domain=DOMAIN):
         self._data[CONF_DEVICE] = self._client.device_cookie
         await self._close()
         if self._reauth_entry:
-            return self.async_update_reload_and_abort(self._reauth_entry, data_updates={CONF_DEVICE: self._data[CONF_DEVICE]})
+            if self._data[CONF_DEVICE]:
+                await save_device(self.hass, self._reauth_entry.entry_id, self._data[CONF_DEVICE])
+            return self.async_update_reload_and_abort(self._reauth_entry, data_updates={
+                CONF_DEVICE: self._data[CONF_DEVICE], CONF_PASSWORD: self._data[CONF_PASSWORD]})
         state = self.hass.states.get(self._data[CONF_PERSON])
         return self.async_create_entry(title=state.name if state else self._data[CONF_PERSON], data=self._data)
 
@@ -116,21 +128,29 @@ class NhsRecordsConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "cannot_connect"
             else:
                 return await self._finish()
-        return self.async_show_form(step_id="code", data_schema=vol.Schema({vol.Required("code"): str}), errors=errors)
+        # autocomplete="one-time-code" lets phones offer the code from the text message.
+        schema = vol.Schema({vol.Required("code"): TextSelector(TextSelectorConfig(type=TextSelectorType.TEXT,
+                                                                                    autocomplete="one-time-code"))})
+        return self.async_show_form(step_id="code", data_schema=schema, errors=errors)
 
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
         self._reauth_entry = self._get_reauth_entry()
-        self._data = dict(self._reauth_entry.data)
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
+        assert self._reauth_entry is not None
         if user_input is not None:
+            self._data = reauth_data(self._reauth_entry.data, user_input.get(CONF_PASSWORD))
+            self._data[CONF_DEVICE] = await load_device(self.hass, self._reauth_entry)
             result, error = await self._begin()
             if result is not None:
                 return result
             errors["base"] = error or "cannot_connect"
-        return self.async_show_form(step_id="reauth_confirm", errors=errors)
+        schema = vol.Schema({vol.Optional(CONF_PASSWORD): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD, autocomplete="current-password"))})
+        return self.async_show_form(step_id="reauth_confirm", data_schema=schema, errors=errors,
+                                    description_placeholders={"email": self._reauth_entry.data[CONF_EMAIL]})
 
 
 class NhsRecordsOptionsFlow(OptionsFlowWithReload):

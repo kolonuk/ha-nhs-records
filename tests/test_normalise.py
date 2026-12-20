@@ -326,3 +326,13 @@ def test_abnormal_test_values_come_first_then_alphabetical():
     assert names[:2] == ["Serum ferritin level", "Serum triglyceride levels"]
     assert names[2:] == sorted(names[2:])
     assert n.test_values({}) == []
+
+
+def test_message_paging_moves_on_by_the_number_received_until_nhs_says_there_are_no_more():
+    from custom_components.nhs_records.nhs_client import next_message_index
+
+    assert next_message_index(0, {"canLoadMore": True, "messages": [{}, {}, {}]}) == 3
+    assert next_message_index(3, {"canLoadMore": True, "messages": [{}]}) == 4
+    assert next_message_index(4, {"canLoadMore": False, "messages": [{}]}) is None
+    assert next_message_index(4, {"canLoadMore": True, "messages": []}) is None  # never loop on an empty page
+    assert next_message_index(0, {"messages": [{}]}) is None

@@ -19,8 +19,9 @@ from . import ai
 from . import documents as docs
 from . import normalise
 from .const import (
-    CONF_AI_ENTITY, CONF_DEVICE, CONF_EXTRA_ENTITIES, CONF_EMAIL, CONF_INTERVAL_HOURS, CONF_PASSWORD, DEFAULT_INTERVAL_HOURS, DOMAIN,
+    CONF_AI_ENTITY, CONF_EXTRA_ENTITIES, CONF_EMAIL, CONF_INTERVAL_HOURS, CONF_PASSWORD, DEFAULT_INTERVAL_HOURS, DOMAIN,
 )
+from .device import load_device, save_device
 from .nhs_client import (
     NhsAuthExpired, NhsBadCredentials, NhsClient, NhsError, NhsNeedsCode, NhsRateLimited, new_client,
 )
@@ -61,23 +62,27 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._login_lock = asyncio.Lock()
         self._state_store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_state")
         self._dismissed: set[str] = set()
+        self._device: str | None = None
 
     @property
     def ai_entity(self) -> str | None:
         return self._entry.options.get(CONF_AI_ENTITY) or None
 
-    def _remember_device(self, client: NhsClient) -> None:
+    async def _remember_device(self, client: NhsClient) -> None:
         """NHS rotates the device cookie on every trusted login and the old one stops working,
-        so the newest value is stored straight away, before anything else can fail."""
+        so the newest value is written to disk straight away, before anything else can fail."""
         new = client.device_cookie
-        if new and new != self._entry.data.get(CONF_DEVICE):
-            self.hass.config_entries.async_update_entry(self._entry, data={**self._entry.data, CONF_DEVICE: new})
+        if new and new != self._device:
+            self._device = new
+            await save_device(self.hass, self._entry.entry_id, new)
 
     async def _login(self, client: NhsClient) -> None:
         d = self._entry.data
+        if self._device is None:
+            self._device = await load_device(self.hass, self._entry)
         try:
             # send_code=False: a background refresh must never text the account owner.
-            await client.begin(d[CONF_EMAIL], d[CONF_PASSWORD], d.get(CONF_DEVICE), send_code=False)
+            await client.begin(d[CONF_EMAIL], d[CONF_PASSWORD], self._device, send_code=False)
         except NhsNeedsCode as err:
             persistent_notification.async_create(
                 self.hass,
@@ -90,7 +95,7 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except NhsRateLimited as err:
             raise UpdateFailed("NHS login is limiting requests; will retry at the next refresh") from err
         finally:
-            self._remember_device(client)
+            await self._remember_device(client)
 
     async def _async_update_data(self) -> dict[str, Any]:
         async with self._login_lock:
@@ -196,9 +201,7 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 else:
                     try:
                         fetched += 1
-                        kind = await client.document_type(did, d["extension"])
-                        label = f"{d['type'] or 'Document'} added on {_long_date(d['date'])}"
-                        data = await client.download_document(did, kind, label)
+                        data = await self._download(client, d)
                         self._doc_cache[did] = {"text": docs.extract_text(data), "kind": docs.sniff(data)}
                         changed = True
                         self._queue_scan(did, data)
@@ -212,9 +215,7 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     and not any(q[0] == did for q in self._ocr_queue)):
                 try:
                     fetched += 1
-                    kind = await client.document_type(did, d["extension"])
-                    label = f"{d['type'] or 'Document'} added on {_long_date(d['date'])}"
-                    self._queue_scan(did, await client.download_document(did, kind, label))
+                    self._queue_scan(did, await self._download(client, d))
                 except NhsAuthExpired:
                     raise
                 except Exception:  # noqa: BLE001
@@ -223,6 +224,12 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if changed:
             await self._doc_store.async_save(self._doc_cache)
         return out
+
+    @staticmethod
+    async def _download(client: NhsClient, d: dict[str, Any]) -> bytes:
+        """Open a document the way the website does (to learn its real file type), then download it."""
+        kind = await client.document_type(d["id"], d["extension"])
+        return await client.download_document(d["id"], kind, f"{d['type'] or 'Document'} added on {_long_date(d['date'])}")
 
     def _queue_scan(self, did: str, data: bytes) -> None:
         """Keep the pictures of a scanned document so an AI can read them later without another NHS login."""
@@ -235,7 +242,7 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def _start_background_work(self) -> None:
         if self._ocr_queue and (self._ocr_task is None or self._ocr_task.done()):
-            self._ocr_task = self.hass.async_create_background_task(self._ocr_worker(), f"{DOMAIN}_ocr")
+            self._ocr_task = self._entry.async_create_background_task(self.hass, self._ocr_worker(), f"{DOMAIN}_ocr")
 
     async def _ocr_worker(self) -> None:
         """Read queued scans one at a time. It is slow (minutes per page on a local model), so it never blocks
@@ -269,7 +276,7 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.ai_busy = True
         self.async_update_listeners()
         prompt = ai.build_review_prompt(self.data, today=dt_util.now().date().isoformat(), extra=await self._extra_context())
-        self._review_task = self.hass.async_create_background_task(self._review(prompt), f"{DOMAIN}_review")
+        self._review_task = self._entry.async_create_background_task(self.hass, self._review(prompt), f"{DOMAIN}_review")
 
     async def _extra_context(self) -> list[str]:
         """The other Home Assistant sensors chosen for the review (watch, scales, sleep machine), each with its

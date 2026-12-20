@@ -5,14 +5,12 @@ from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from . import NhsConfigEntry, normalise
-from .const import DOMAIN
 from .coordinator import NhsCoordinator
+from .entity import NhsEntity
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry,
@@ -34,18 +32,14 @@ def to_datetime(value: str | None):
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=dt_util.get_default_time_zone())
 
 
-class _Base(CoordinatorEntity[NhsCoordinator], SensorEntity):
-    _attr_has_entity_name = True
+class _Base(NhsEntity, SensorEntity):
     _unrecorded_attributes = frozenset({"items", "upcoming", "past", "detail", "text", "history"})
     kind = ""
 
     def __init__(self, coordinator: NhsCoordinator, entry: NhsConfigEntry, key: str, name: str, icon: str) -> None:
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{entry.entry_id}_{key}"
+        super().__init__(coordinator, entry, key)
         self._attr_name = name
         self._attr_icon = icon
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.entry_id)}, name=f"NHS {entry.title}",
-                                            manufacturer="NHS")
 
     @property
     def _data(self) -> dict[str, Any]:
