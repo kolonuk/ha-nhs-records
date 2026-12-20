@@ -4,7 +4,7 @@
 ./tests/run.sh
 ```
 
-runs the unit tests in a container (the Home Assistant image plus pytest). They cover the deterministic parts: the PKCE maths and how NHS data is reshaped. Nothing mocks the NHS.
+runs the tests in a container (the Home Assistant image plus pytest). Most cover the deterministic parts: the PKCE maths and how NHS data is reshaped. `tests/test_setup.py` sets the integration up in a real Home Assistant with a stand-in client (`tests/standin.py`) to check our own behaviour: what is saved and when, re-authentication, and that a background refresh never texts a code. The stand-in does not copy the NHS website, so nothing there can pass while the real NHS has changed; that is what `tests/live` is for.
 
 Anything that talks to the NHS is checked against the real service instead. `tests/live` does that, and is skipped unless you provide `NHS_EMAIL`, `NHS_PASSWORD`, `NHS_DEVICE_COOKIE` (from an earlier login) and `NHS_DEVICE_FILE`. Run it with the Home Assistant plugin off so it may use the network: `pytest -p no:homeassistant tests/live`. NHS replaces the device cookie on every use, so the new one is written to `NHS_DEVICE_FILE`.
 
