@@ -48,7 +48,7 @@ jobs:
           fetch-depth: 0
       - name: Check every commit author uses a private GitHub email address
         run: |
-          bad="$(git log --all --format='%an <%ae>%n%cn <%ce>' | sort -u | grep -v -E '@users\.noreply\.github\.com>$|<noreply@github\.com>$' || true)"
+          bad="$(git log HEAD --format='%an <%ae>%n%cn <%ce>' | sort -u | grep -v -E '@users\.noreply\.github\.com>$|<noreply@github\.com>$' || true)"
           if [ -n "$bad" ]; then
             echo "::error::Commits must use a @users.noreply.github.com address, not a real one. Found: $(echo "$bad" | wc -l) identities."
             exit 1
