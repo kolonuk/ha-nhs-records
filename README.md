@@ -123,6 +123,25 @@ Many practices only show entries from a certain date. If your older results, vis
 
 Once they turn it on, older test results appear by themselves: straight away if older visits appear in your record too, otherwise within a week. A long history arrives in stages, because the text of at most 60 results is fetched at each refresh.
 
+## Missing parts: help wanted
+
+These aren't in the plugin yet. The current developer has no data in these sections, so can't see what the NHS sends or check that it works. They need someone who **does** have data there to develop and test them.
+
+| Missing | Where the data comes from |
+| --- | --- |
+| Allergies | GP record (NHS App) |
+| Health problems and conditions | GP record (NHS App) |
+| Vaccinations | GP record (NHS App) |
+| GP visits for practices that don't use SystmOne, such as EMIS | GP record (NHS App) |
+| Hospital referrals, waiting times and patient-initiated follow-up | Hospital section of the NHS App |
+| Appointments and forms | DrDoctor |
+
+The rest of the plugin has only been tested with a practice that uses SystmOne. Reports from people at EMIS practices are welcome, whether it works or not.
+
+**To help:** check that you can see the section in the NHS App or on DrDoctor's website, then [open an issue](https://github.com/kolonuk/ha-nhs-records/issues) saying which one, or send a pull request. [docs/development.md](docs/development.md) explains how the plugin is put together.
+
+**Never post your own health data, NHS number, password or cookies.** To show what the data looks like, share only the field names, with made-up values.
+
 ## Good to know
 
 - **Text messages.** Only setting up and re-authenticating sends a 2FA text message. If the NHS stops trusting Home Assistant, you'll get a prompt to re-authenticate and enter a new code.
