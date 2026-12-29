@@ -344,3 +344,17 @@ def test_a_message_body_includes_its_attachments():
     assert out["body"] == ("See attached\n\n[Attachment: plan.docx]\nEat well\n\n"
                            "[Attachment: scan.png]\nThis attachment cannot be shown as text here.")
     assert out["ocr"] and n.with_files(_message("2", "DrDoctor", None, files=[{"id": "f3", "name": None}]), {})["body"] is None
+
+
+def test_gp_visits_show_who_where_and_what_without_clinical_codes():
+    record = {"tppDcrEvents": {"data": [
+        {"date": "2026-01-01T09:00:00+00:00", "doneBy": "", "location": None, "eventItems": ["No dash here"]},
+        {"date": "2026-02-02T09:25:00+00:00", "doneBy": "Mr A Nurse (Nurse Access Role) ", "location": "Example Practice (General Practice)",
+         "eventItems": ["Coded entry - Weight loss advised (XM1Xl)", "Note - Feels well (daily) - no concerns", None, "Coded entry - "]},
+        {"date": "2026-03-03T09:00:00+00:00", "eventItems": []}]}}
+    first, second = n.visits(record)
+    assert first == {"date": "2026-02-02T09:25:00+00:00", "by": "Mr A Nurse", "role": "Nurse", "location": "Example Practice",
+                     "entries": [{"type": "Coded entry", "text": "Weight loss advised"}, {"type": "Note", "text": "Feels well (daily) - no concerns"}]}
+    assert (second["by"], second["role"], second["location"]) == (None, None, None)
+    assert second["entries"] == [{"type": "Note", "text": "No dash here"}]
+    assert n.visits({}) == n.visits(None) == []

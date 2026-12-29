@@ -28,6 +28,7 @@ Myself, I know it's safe, because I wrote it for a particular purpose just for m
   | Actions needed | How many things need doing |
   | Repeat prescriptions | Your repeat medicines |
   | Current medicines | What you're currently prescribed |
+  | GP visits | Dated entries in your GP record: who you saw, where, and what was written down. Includes phone calls and notes the practice made. Lists the newest 50. Only from practices that use SystmOne |
   | Documents | Letters and documents, with their text where it can be read |
   | Height, Weight, BMI (GP record) | What your GP practice has recorded, with the history |
   | AI review | The AI helper's review (only if you turn it on) |

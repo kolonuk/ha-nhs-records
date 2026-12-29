@@ -26,6 +26,7 @@ DEFAULT_CONTEXT_TOKENS = 8192
 CLOUD_CONTEXT_TOKENS = 100_000
 _CLOUD_PLATFORMS = {"anthropic", "openai_conversation", "google_generative_ai_conversation", "cloud"}
 MIN_CLIP = 250
+_IN_OTHER_SECTIONS = {"Test result", "Medication", "Medication template", "Attachment"}
 UNUSUAL_SPREADS = 2.0  # this many standard deviations from the month before counts as unusual
 _NO_LABEL = {"fulfilled", "booked", ""}
 OCR_INSTRUCTIONS = "Transcribe all the text in this image exactly as written. Output only the text, nothing else."
@@ -230,6 +231,9 @@ def build_review(data: dict[str, Any], today: str, extra: list[Any] | None = Non
     appts = data.get("appointments", {"upcoming": [], "past": []})
     label = lambda a: f" ({a['status']})" if (a.get("status") or "").lower() not in _NO_LABEL else ""  # noqa: E731
     notable = [v for v in data.get("test_values", []) if v.get("flag") or "A1c" in v["name"]][:10]
+    # Results and prescriptions have their own sections, and staff names are of no use to the AI.
+    visits = [(f"{_day(v['date'])}{' ' + v['role'] if v.get('role') else ''}", said) for v in data.get("visits", [])
+              if (said := "; ".join(e["text"] for e in v["entries"] if e["type"] not in _IN_OTHER_SECTIONS))]
     messages = data.get("messages", [])
     letters = sorted([(d.get("date") or "", d["name"], d["text"]) for d in data.get("documents", []) if d.get("text")]
                      + [(x.get("date") or "", f"{x.get('title') or 'Letter'} from {x.get('sender')}", x["body"])
@@ -254,6 +258,7 @@ def build_review(data: dict[str, Any], today: str, extra: list[Any] | None = Non
                   for v in notable]),
         _Section("TEST RESULTS (newest first):", 10,
                  texts=[(f"- {_day(r.get('date'))} {r.get('description')}: ", _clip(r.get("detail"), 1000)) for r in data.get("test_results", [])[:8]]),
+        _Section("GP VISITS AND NOTES (newest first):", 9, texts=[(f"- {head}: ", _clip(text, 1500)) for head, text in visits[:6]]),
         _Section("MESSAGES (newest first):", 5,
                  texts=[(f"- {_day(x.get('date'))} from {x.get('sender')}: ", _clip(x.get("body"), 1000))
                         for x in [x for x in messages if x.get("kind") != "letter"][:4]]),

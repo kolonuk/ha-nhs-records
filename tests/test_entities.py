@@ -13,7 +13,7 @@ def _all_entities():
         sensor.TestResultsSensor, sensor.LatestTestResultSensor, sensor.NextAppointmentSensor, sensor.MessagesSensor,
         sensor.ActionsSensor, sensor.AiReviewSensor, sensor.PrescriptionsSensor, sensor.MedicinesSensor,
         sensor.DocumentsSensor, sensor.HeightSensor, sensor.WeightRecordSensor, sensor.BmiRecordSensor,
-        sensor.BloodPressureRecordSensor, sensor.TestValuesSensor, sensor.LatestMessageSensor, event.NewMessageEvent,
+        sensor.BloodPressureRecordSensor, sensor.TestValuesSensor, sensor.LatestMessageSensor, sensor.VisitsSensor, event.NewMessageEvent,
         button.NhsAiReviewButton, todo.NhsTodo, calendar.NhsCalendar))
 
 
@@ -22,7 +22,7 @@ def test_unique_ids_stay_the_same():
         "test_results", "latest_test_result", "next_appointment", "messages", "actions", "ai_review",
         "repeat_prescriptions", "medicines", "documents", "height", "weight_record", "bmi_record", "bp_record",
         "test_values", "ai_review_button", "todo", "calendar",
-        "latest_message", "new_message"))
+        "latest_message", "new_message", "gp_visits"))
 
 
 def test_every_entity_belongs_to_the_persons_device():

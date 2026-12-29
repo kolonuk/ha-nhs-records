@@ -6,6 +6,7 @@ const SECTIONS = [
   ["appointments", "Appointments"],
   ["messages", "Messages and letters"],
   ["bmi_record", "Body measurements (GP record)"],
+  ["visits", "GP visits and notes"],
   ["test_results", "Test results"],
   ["test_values", "Test values (with earlier readings)"],
   ["documents", "Documents in the GP record"],
@@ -162,6 +163,15 @@ class NhsRecordsPanel extends HTMLElement {
           h("h3", {}, "Recent"),
           this._list((a.past || []).slice(0, 5).map((x) => this._appointment(x)), "No recent appointments."),
         ];
+      case "visits": {
+        const items = a.items || [];
+        const row = (v) => h("li", {}, h("details", {},
+          h("summary", {}, h("b", {}, this._date(v.date, true)), " ", [v.by, v.role].filter(Boolean).join(", ") || "GP practice",
+            h("span", { class: "updated" }, v.location ? ` (${v.location})` : "")),
+          h("ul", {}, v.entries.map((x) => h("li", {}, h("b", {}, `${x.type}: `), x.text)))));
+        return [this._list(items.slice(0, 10).map(row), "No visits recorded."),
+          items.length > 10 ? h("details", {}, h("summary", {}, `Earlier (${items.length - 10})`), h("ul", {}, items.slice(10).map(row))) : null];
+      }
       case "test_results":
         return this._list((a.items || []).map((r) =>
           h("li", {}, h("details", {},

@@ -178,6 +178,7 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "medications": medications,
             "measurements": normalise.measurements(record),
             "test_values": normalise.test_values(record),
+            "visits": normalise.visits(record),
             "documents": await self._documents(normalise.documents((record.get("documents") or {}).get("data")),
                                                lambda d: self._download(client, d)),
             "gp_appointments": gp,

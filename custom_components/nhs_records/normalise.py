@@ -328,6 +328,36 @@ _VALUE = re.compile(r"^Coded entry - (?P<name>.+?) \((?P<code>[A-Za-z0-9.]{5})\)
 _NOT_TESTS = ("O/E - ", "Body mass index")
 
 
+_CODE = re.compile(r"\s\((?=[^)]*[0-9.]|[^)][^)]*[A-Z])[A-Za-z0-9.]{5}\)")  # "(XM1Xl)" but not "(daily)"
+_PERSON = re.compile(r"^(?P<name>.*?)\s*(?:\((?P<role>[^()]*)\))?\s*$")
+_TAG = re.compile(r"</?(?:p|div|br|b|i|span|table|tr|td)\b", re.IGNORECASE)
+
+
+def _entry(item: str) -> dict[str, str]:
+    """ "Coded entry - Weight loss advised (XM1Xl)" becomes a type and readable text without the clinical code."""
+    text = html_to_text(item) if _TAG.search(item) else item
+    kind, dash, rest = text.partition(" - ")
+    if not dash or len(kind) > 40:
+        kind, rest = "Note", text
+    return {"type": kind.strip(), "text": _CODE.sub("", rest).strip()}
+
+
+def visits(record: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Each dated entry in the GP record: who made it, where, and what was written down. Newest first. Most are
+    visits, but the practice also records phone calls, prescriptions and messages this way."""
+    out = []
+    for event in ((record or {}).get("tppDcrEvents") or {}).get("data") or []:
+        entries = [e for i in event.get("eventItems") or [] if isinstance(i, str) and (e := _entry(i))["text"]]
+        if not entries or not event.get("date"):
+            continue
+        by = _PERSON.match((event.get("doneBy") or "").strip())
+        out.append({"date": event["date"], "by": (by["name"] if by else None) or None,
+                    "role": ((by["role"] if by else None) or "").removesuffix("Access Role").strip() or None,
+                    "location": re.sub(r"\s*\(General Practice\)\s*$", "", event.get("location") or "").strip() or None,
+                    "entries": entries})
+    return sorted(out, key=lambda v: v["date"], reverse=True)
+
+
 def test_values(record: dict[str, Any] | None, history: int = 5) -> list[dict[str, Any]]:
     """Every measured value in the GP record (HbA1c, ferritin, cholesterol...) with its unit, reference range,
     whether it was flagged above or below range, and the earlier values for the same measurement. Abnormal
@@ -369,6 +399,7 @@ def record_parts(data: dict[str, Any]) -> dict[str, list[str]]:
         "prescriptions": sorted(label(c.get("name"), c.get("status"), c.get("last_issued")) for c in data.get("courses", [])),
         "appointments": sorted({label(a["start"], a["title"], (a.get("status") or "").lower() == "cancelled")
                                 for kind in appts.values() for a in kind}),
+        "visits": sorted(label(v["date"], len(v["entries"])) for v in data.get("visits", [])),
         "measurements": sorted(label(k, m["date"]) for k, rows in (data.get("measurements") or {}).items() for m in rows),
     }
 

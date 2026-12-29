@@ -176,3 +176,13 @@ def test_long_letters_get_shorter_before_a_sensor_is_left_out():
          "test_results": [{"date": "2026-01-01", "description": f"T{i}", "detail": "y" * 1000} for i in range(8)]}
     prompt, left_out = ai.build_review(d, "2026-12-18", readings)
     assert left_out == [] and prompt.count("word") > 50 and len(prompt) <= ai.MAX_PROMPT_CHARS
+
+
+def test_gp_visits_are_in_the_prompt_without_staff_names_or_repeats():
+    d = {**DATA, "visits": [
+        {"date": "2026-12-14T09:00:00Z", "by": "Mr A Nurse", "role": "Nurse", "entries": [
+            {"type": "Note", "text": "Discussed sleep"}, {"type": "Medication", "text": "Repeated elsewhere"}]},
+        {"date": "2026-12-13T09:00:00Z", "by": "Ms B", "role": None, "entries": [{"type": "Test result", "text": "Only a result"}]}]}
+    p = ai.build_review_prompt(d, "2026-12-18")
+    assert "- 2026-12-14 Nurse: Discussed sleep" in p
+    assert not [x for x in ("Mr A Nurse", "Repeated elsewhere", "Only a result") if x in p]

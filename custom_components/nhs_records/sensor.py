@@ -13,6 +13,8 @@ from . import NhsConfigEntry, normalise
 from .coordinator import NhsCoordinator
 from .entity import NhsEntity
 
+MAX_VISITS = 50  # the newest ones; the whole history would make the sensor very large
+
 
 async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry,
                             async_add_entities: AddConfigEntryEntitiesCallback) -> None:
@@ -21,7 +23,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry,
         TestResultsSensor(c, entry), LatestTestResultSensor(c, entry), NextAppointmentSensor(c, entry),
         MessagesSensor(c, entry), LatestMessageSensor(c, entry), ActionsSensor(c, entry), AiReviewSensor(c, entry), PrescriptionsSensor(c, entry), MedicinesSensor(c, entry),
         DocumentsSensor(c, entry), HeightSensor(c, entry), WeightRecordSensor(c, entry), BmiRecordSensor(c, entry),
-        BloodPressureRecordSensor(c, entry), TestValuesSensor(c, entry),
+        BloodPressureRecordSensor(c, entry), TestValuesSensor(c, entry), VisitsSensor(c, entry),
     ])
 
 
@@ -322,3 +324,20 @@ class TestValuesSensor(_ListSensor):
         out = super().extra_state_attributes
         out["out_of_range"] = sum(1 for v in self.items if v["flag"])
         return out
+
+
+class VisitsSensor(_Base):
+    """Dated entries in the GP record: who you saw, where, and what was written down. State is how many there are."""
+
+    kind = "visits"
+
+    def __init__(self, c: NhsCoordinator, e: NhsConfigEntry) -> None:
+        super().__init__(c, e, "gp_visits", "GP visits", "mdi:stethoscope")
+
+    @property
+    def native_value(self) -> int:
+        return len(self._data["visits"])
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"kind": self.kind, "items": self._data["visits"][:MAX_VISITS], "updated": self._data["updated"]}
