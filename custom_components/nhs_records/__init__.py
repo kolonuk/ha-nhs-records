@@ -20,7 +20,9 @@ from .coordinator import NhsCoordinator
 from .device import remove_device
 
 PLATFORMS = ["sensor", "calendar", "todo", "button", "event"]
-_DRDOCTOR_ENTITIES = (("sensor", "drdoctor_letters"), ("sensor", "drdoctor_latest_letter"), ("event", "drdoctor_new_letter"))
+# Entities earlier versions created, removed so they are not left behind as unavailable.
+_OLD_ENTITIES = (("button", "mark_read_button"), ("sensor", "drdoctor_letters"), ("sensor", "drdoctor_latest_letter"),
+                 ("event", "drdoctor_new_letter"))
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 PANEL_PATH = "nhs-records"
@@ -44,12 +46,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def preview_ai_prompt(call: ServiceCall) -> ServiceResponse:
         return await entry_for(call).runtime_data.async_preview_prompt()
 
-    async def mark_message_read(call: ServiceCall) -> None:
-        message_id = call.data.get("message_id")
-        await entry_for(call).runtime_data.async_mark_messages_read([message_id] if message_id else None)
-
-    hass.services.async_register(DOMAIN, "mark_message_read", mark_message_read, schema=vol.Schema(
-        {vol.Required("entity_id"): cv.entity_id, vol.Optional("message_id"): cv.string}))
     hass.services.async_register(DOMAIN, "preview_ai_prompt", preview_ai_prompt, supports_response=SupportsResponse.ONLY,
                                  schema=vol.Schema({vol.Required("entity_id"): cv.entity_id}))
     return True
@@ -72,11 +68,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry) -> bool:
     await coordinator.async_load_state()
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
-    if not coordinator.drdoctor_on:
-        registry = er.async_get(hass)
-        for platform, key in _DRDOCTOR_ENTITIES:  # turned off: remove them rather than leave them unavailable
-            if entity_id := registry.async_get_entity_id(platform, DOMAIN, f"{entry.entry_id}_{key}"):
-                registry.async_remove(entity_id)
+    registry = er.async_get(hass)
+    for platform, key in _OLD_ENTITIES:
+        if entity_id := registry.async_get_entity_id(platform, DOMAIN, f"{entry.entry_id}_{key}"):
+            registry.async_remove(entity_id)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await _ensure_panel(hass)
     return True

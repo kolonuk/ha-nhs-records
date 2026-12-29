@@ -10,8 +10,10 @@ from typing import Any
 
 from custom_components.nhs_records.nhs_client import NhsBadCode, NhsBadCredentials, NhsNeedsCode
 
-LETTER = {"id": "drdoctor-letter-1", "date": "2026-02-03", "name": "Clinical letter", "hospital": "Example Hospital",
-          "extension": "pdf"}
+LETTER = {"id": "drdoctor-letter-1", "source": "DrDoctor", "kind": "letter", "sender": "Example Hospital", "date": "2026-02-03",
+          "title": "Clinical letter", "text": None, "files": [{"id": "drdoctor-letter-1", "name": None, "extension": "pdf"}]}
+TEXT = {"id": "accurx-1", "source": "Accurx", "kind": "message", "sender": "Example Practice", "date": "2026-02-04T09:00:00Z",
+        "title": None, "text": "Please book a blood test", "files": []}
 
 
 class StandInClient:
@@ -24,7 +26,7 @@ class StandInClient:
         self.device_cookie: str | None = None
         self.logins: list[dict[str, Any]] = []
         self.codes_sent = 0
-        self.marked_read: list[str] = []
+        self.app_messages: list[dict[str, Any]] = []
         self.closed = False
 
     async def begin(self, email: str, password: str, device_cookie: str | None, *, send_code: bool = True) -> str:
@@ -58,20 +60,18 @@ class StandInClient:
         return {"attachments": self.attachments}
 
     async def messages(self) -> dict[str, Any]:
-        return {"messages": []}
+        return {"messages": self.app_messages}
 
     async def courses(self) -> dict[str, Any]:
         return {}
 
-    async def mark_message_read(self, message_id: str) -> None:
-        self.marked_read.append(message_id)
 
 
-class StandInDrDoctor:
-    """The same idea for DrDoctorClient. `error` is raised when signing in."""
+class StandInPortal:
+    """The same idea for a third-party service. `error` is raised when signing in."""
 
-    def __init__(self, letters: list[dict[str, Any]] | None = None, error: Exception | None = None) -> None:
-        self.listed = [LETTER] if letters is None else letters
+    def __init__(self, listed: list[dict[str, Any]], error: Exception | None = None) -> None:
+        self.listed = listed
         self.error = error
         self.device_cookie: str | None = None
         self.used: list[str | None] = []
@@ -80,15 +80,15 @@ class StandInDrDoctor:
 
     async def begin(self, email: str, password: str, device_cookie: str | None) -> None:
         self.used.append(device_cookie)
-        self.device_cookie = f"{device_cookie}-drdoctor"
+        self.device_cookie = f"{device_cookie}-portal"
         if self.error:
             raise self.error
 
-    async def letters(self) -> list[dict[str, Any]]:
+    async def messages(self) -> list[dict[str, Any]]:
         return [dict(x) for x in self.listed]
 
-    async def download(self, letter_id: str) -> bytes:
-        self.downloads.append(letter_id)
+    async def download(self, file: dict[str, Any]) -> bytes:
+        self.downloads.append(file["id"])
         return b"The text of the letter"
 
     async def close(self) -> None:

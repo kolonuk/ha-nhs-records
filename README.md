@@ -13,7 +13,7 @@ Myself, I know it's safe, because I wrote it for a particular purpose just for m
 ## What you get
 
 - An **NHS** page in the Home Assistant sidebar, for each person you link. It shows what needs doing, GP and hospital appointments, messages, test results, letters and documents you can open and read, repeat prescriptions and current medicines.
-- A **to-do list** that fills itself: cancelled hospital appointments to rebook, new hospital documents, prescriptions to collect and unread messages. Tick an item to clear it: ticking a message marks it as read on the NHS App too, and ticking anything else just hides it.
+- A **to-do list** that fills itself: cancelled hospital appointments to rebook, hospital documents that need a response, and prescriptions to collect. Tick an item to hide it.
 - A **health calendar** with appointments and test results. A GP appointment that has been cancelled (it's gone from your NHS App list but the surgery's reminder message is still there) shows as *Cancelled*, and gets a rebook item on the to-do list.
 - An optional **AI helper**: reads scanned letters, and writes a plain-English review of your record (see below).
 - Sensors you can use in automations:
@@ -23,14 +23,14 @@ Myself, I know it's safe, because I wrote it for a particular purpose just for m
   | Test results | How many, with the list and result text |
   | Latest test result | The newest one |
   | Next appointment | When your next appointment is (GP or hospital) |
-  | Unread messages | How many, with all messages and their text. A **Mark all messages as read** button and a `nhs_records.mark_message_read` service clear them |
+  | Messages | How many messages and letters you have from the NHS App and any third-party services, with their text |
+  | Latest message or letter | When the newest one arrived, from any source, including your GP and hospital records |
   | Actions needed | How many things need doing |
   | Repeat prescriptions | Your repeat medicines |
   | Current medicines | What you're currently prescribed |
   | Documents | Letters and documents, with their text where it can be read |
   | Height, Weight, BMI (GP record) | What your GP practice has recorded, with the history |
   | AI review | The AI helper's review (only if you turn it on) |
-  | DrDoctor, DrDoctor latest | What your hospital sends through DrDoctor, with its text (only if you turn it on) |
 
 Letters and documents are read as text when they're web pages, Word files (.doc and .docx), RTF or PDFs that contain text. Scanned PDFs and images need the AI helper (below); without it they're listed but not shown.
 
@@ -93,24 +93,28 @@ On the NHS page, select **Check what is sent to the AI**. It shows the exact tex
 
 Anything the AI is given leaves your control if the AI is a cloud service, so a local one such as Ollama keeps it on your network.
 
+### Get told when something arrives
+
+The **New message or letter** event fires for each new message or letter, whichever source it came from: the NHS App, your GP or hospital record, or a third-party service. It has the source, sender, title and date, but not the text. What is already there when you first set up a source doesn't fire it.
+
+For a phone notification, make an automation with the event entity as a state trigger, and use its `source` and `sender` attributes in the message.
+
 ## Optional: third-party services
 
-Some hospitals send letters through other services instead of the NHS App. Open the integration, select **Configure**, and turn on the ones you use under **Third-party services**. They're off unless you turn them on.
+Some GP practices and hospitals send messages and letters through other services. Open the integration, select **Configure**, and turn on the ones you use under **Third-party services**:
 
-### DrDoctor
+- **Accurx**: messages and attachments from GP practices and hospitals ([accurx.nhs.uk](https://accurx.nhs.uk)).
+- **DrDoctor**: letters from hospitals ([my.drdoctor.co.uk](https://my.drdoctor.co.uk)).
 
-Shows the letters your hospital sends through [DrDoctor](https://my.drdoctor.co.uk), with their text.
+Everything from them appears with your NHS App messages, marked with where it came from. If the same message arrives by two routes, it's shown once.
 
-1. Open the DrDoctor link your hospital gave you, sign in once with the **NHS login** button, and check your letters are there. Your NHS login must have full identity checks (proof of ID). If your hospital's DrDoctor page has no NHS login button, this may not work for you.
-2. Turn on **DrDoctor** in the integration's options.
+Before you turn one on, sign in to its website once yourself with the **NHS login** button and check your messages are there. Your NHS login must have full identity checks (proof of ID). DrDoctor only shows that button on some hospitals' pages, so use the link your hospital gave you.
 
-You get two sensors, **DrDoctor** and **DrDoctor latest**, and a **DrDoctor new** event you can use to send a notification. Letters that were already there when you turn it on don't trigger the event.
-
-- If you use an AI helper, it is given the text of these letters.
-- It uses the NHS login you've already set up, so there's nothing else to enter, and it never sends a text message.
-- Each letter is downloaded once. DrDoctor or the hospital may record that it has been opened.
-- It reads DrDoctor's web pages, so it can stop working if they change. The DrDoctor sensor then shows the reason in its `error` attribute, and the rest of your record still updates.
-- This isn't made or approved by DrDoctor.
+- They use the NHS login you've already set up, so there's nothing else to enter, and they never send a text message.
+- The plugin opens every message and downloads each attachment once, so the sender may see them as read.
+- If you use an AI helper, it is given their text.
+- DrDoctor's letters are read from its web pages, so that can stop working if they change. If a service fails, the NHS page and the `errors` attribute of the **Messages** sensor say why, and everything else still updates.
+- This isn't made or approved by Accurx or DrDoctor.
 
 ## Good to know
 

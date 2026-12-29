@@ -61,12 +61,14 @@
         "sections": {
           "third_party": {
             "name": "Third-party services",
-            "description": "Other services that hold your health information. Each one is off unless you turn it on.",
+            "description": "Other services that send you messages and letters. They appear with your NHS messages. Each one is off unless you turn it on, and uses the same NHS login. Sign in to its website once yourself with NHS login first. If you use an AI helper, it is given their text.",
             "data": {
+              "accurx": "Accurx",
               "drdoctor": "DrDoctor"
             },
             "data_description": {
-              "drdoctor": "Fetches what your hospital sends through DrDoctor (my.drdoctor.co.uk), using the same NHS login. Sign in there once yourself with NHS login first. It reads DrDoctor's web pages, so it can stop working if they change. If you use an AI helper, it is given the text of the letters."
+              "accurx": "Messages and attachments from GP practices and hospitals that use Accurx (accurx.nhs.uk).",
+              "drdoctor": "Letters from hospitals that use DrDoctor (my.drdoctor.co.uk). It reads DrDoctor's web pages, so it can stop working if they change."
             }
           }
         }
@@ -74,20 +76,6 @@
     }
   },
   "services": {
-    "mark_message_read": {
-      "name": "Mark message as read",
-      "description": "Marks an NHS App message as read, as if you had opened it. Leave the message ID empty to mark every unread message.",
-      "fields": {
-        "entity_id": {
-          "name": "NHS Records entity",
-          "description": "Any entity of the person whose messages to change."
-        },
-        "message_id": {
-          "name": "Message ID",
-          "description": "The message to mark. Empty marks all unread messages."
-        }
-      }
-    },
     "preview_ai_prompt": {
       "name": "Preview the AI prompt",
       "description": "Shows exactly what the next AI review would send, how much room there is, and anything worth fixing. Nothing is sent to the AI.",

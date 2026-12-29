@@ -11,7 +11,7 @@ DATA = {
     "courses": [{"name": "Medicine A 10mg", "status": "Issued", "last_issued": "2026-11-24"}],
     "appointments": {"upcoming": [{"start": "2027-01-05T09:30:00", "title": "Dr A - Review", "status": None}], "past": [{"start": "2026-12-14T12:05:00", "title": "Nurse - Blood test", "status": None}]},
     "actions": [{"summary": "Read message from GP SURGERY"}],
-    "messages": [{"sender": "GP SURGERY", "date": "2026-12-12T09:00:00Z", "body": "Please book a review", "read": False}],
+    "messages": [{"sender": "GP SURGERY", "date": "2026-12-12T09:00:00Z", "body": "Please book a review"}],
     "documents": [{"date": "2026-10-13T00:00:00Z", "name": "Letter", "text": "Referral to the sleep clinic", "kind": "doc"}],
 }
 
@@ -54,7 +54,7 @@ def test_other_sensors_survive_the_length_cap_even_with_a_huge_record():
     huge = {**DATA,
             "test_results": [{"date": "2026-01-01", "description": f"Test {i}", "detail": "x" * 5000} for i in range(60)],
             "documents": [{"date": "2026-01-01", "name": f"Doc {i}", "text": "y" * 5000} for i in range(30)],
-            "messages": [{"sender": "S", "date": "2026-01-01", "body": "z" * 5000, "read": False} for _ in range(20)]}
+            "messages": [{"sender": "S", "date": "2026-01-01", "body": "z" * 5000} for _ in range(20)]}
     p = ai.build_review_prompt(huge, today="2026-12-18", extra=[("Resting heart rate", "74", "bpm")])
     assert len(p) <= ai.MAX_PROMPT_CHARS
     assert "Resting heart rate: 74 bpm" in p and "Medicine A 10mg" in p and "Dr A - Review" in p
@@ -153,7 +153,7 @@ def test_when_sensors_do_not_fit_the_most_unusual_are_kept_and_the_rest_are_name
 
 
 def test_a_bigger_context_window_lets_through_more_of_a_letter():
-    d = {**DATA, "documents": [], "letters": {"items": [{"date": "2026-12-01", "name": "Clinical letter", "text": "word " * 700}] * 4},
+    d = {**DATA, "documents": [], "messages": [{"date": "2026-12-01", "kind": "letter", "title": "Clinical letter", "sender": "H", "body": "word " * 700}] * 4,
          "test_results": [{"date": "2026-01-01", "description": f"T{i}", "detail": "x" * 5000} for i in range(8)]}
     small, big = (ai.build_review_prompt(d, "2026-12-18", max_chars=ai.prompt_chars(t)) for t in (8192, 32768))
     assert big.count("word") > small.count("word") > 200

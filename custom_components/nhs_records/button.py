@@ -14,7 +14,7 @@ from .entity import NhsEntity
 
 async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry,
                             async_add_entities: AddConfigEntryEntitiesCallback) -> None:
-    async_add_entities([NhsAiReviewButton(entry.runtime_data, entry), NhsMarkReadButton(entry.runtime_data, entry)])
+    async_add_entities([NhsAiReviewButton(entry.runtime_data, entry)])
 
 
 class NhsAiReviewButton(NhsEntity, ButtonEntity):
@@ -31,18 +31,3 @@ class NhsAiReviewButton(NhsEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         await self.coordinator.async_ai_review()
-
-
-class NhsMarkReadButton(NhsEntity, ButtonEntity):
-    _attr_name = "Mark all messages as read"
-    _attr_icon = "mdi:email-check-outline"
-
-    def __init__(self, coordinator: NhsCoordinator, entry: NhsConfigEntry) -> None:
-        super().__init__(coordinator, entry, "mark_read_button")
-
-    @property
-    def available(self) -> bool:
-        return super().available and any(not m["read"] for m in self.coordinator.data["messages"])
-
-    async def async_press(self) -> None:
-        await self.coordinator.async_mark_messages_read()

@@ -304,8 +304,7 @@ class NhsClient:
         return await self._app("GET", "/v1/SecondaryCare/summary/", base=self._e.secondary_care)
 
     async def messages(self) -> dict[str, Any]:
-        """All NHS App messages, with their full text, a page at a time. Read-only: never opens a message,
-        so nothing is marked read."""
+        """All NHS App messages, with their full text, a page at a time."""
         messages: list[dict[str, Any]] = []
         index: int | None = 0
         while index is not None and index < MAX_MESSAGES:
@@ -324,16 +323,6 @@ class NhsClient:
         """The document's file contents (this is what the website's Download link fetches)."""
         return await self._app("POST", f"/v1/documents/{document_id}/download",
                                json_body={"type": file_type, "name": name}, raw=True)
-
-    async def mark_message_read(self, message_id: str) -> None:
-        """Mark one NHS App message as read (what opening it on the website does)."""
-        headers = {**self._app_headers(bearer=True), "content-type": "application/json-patch+json"}
-        async with self._http.patch(f"{self._e.app_api}/v1/api/users/me/messages/{message_id}", headers=headers,
-                                    data=json.dumps([{"op": "add", "path": "/read", "value": True}]),
-                                    timeout=TIMEOUT) as resp:
-            if resp.status in (401, 403):
-                raise NhsAuthExpired(f"HTTP {resp.status} marking a message read")
-            resp.raise_for_status()
 
     async def test_result_detail(self, result_id: str) -> str:
         data = await self._app("GET", "/v1/patient/test-result", params={"testResultId": result_id})

@@ -16,7 +16,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .const import (
-    CONF_AI_ENTITY, CONF_AI_SCHEDULE, CONF_DEVICE, CONF_DRDOCTOR, CONF_EMAIL, CONF_EXTRA_ENTITIES, CONF_INTERVAL_HOURS, CONF_PASSWORD,
+    CONF_ACCURX, CONF_AI_ENTITY, CONF_AI_SCHEDULE, CONF_DEVICE, CONF_DRDOCTOR, CONF_EMAIL, CONF_EXTRA_ENTITIES, CONF_INTERVAL_HOURS, CONF_PASSWORD,
     CONF_PERSON, CONF_THIRD_PARTY, DEFAULT_INTERVAL_HOURS, DOMAIN, MAX_INTERVAL_HOURS, MIN_INTERVAL_HOURS,
     SCHEDULE_CHANGED, SCHEDULE_DAILY, SCHEDULE_OFF,
 )
@@ -180,6 +180,7 @@ class NhsRecordsOptionsFlow(OptionsFlowWithReload):
             vol.Optional(CONF_EXTRA_ENTITIES, description={"suggested_value": opts.get(CONF_EXTRA_ENTITIES)}):
                 EntitySelector(EntitySelectorConfig(domain="sensor", multiple=True)),
             vol.Required(CONF_THIRD_PARTY): section(vol.Schema({
+                vol.Required(CONF_ACCURX, default=(opts.get(CONF_THIRD_PARTY) or {}).get(CONF_ACCURX, False)): BooleanSelector(),
                 vol.Required(CONF_DRDOCTOR, default=(opts.get(CONF_THIRD_PARTY) or {}).get(CONF_DRDOCTOR, False)): BooleanSelector(),
             }), {"collapsed": False}),
         })

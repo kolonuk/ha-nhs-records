@@ -100,7 +100,7 @@ async def test_daily_writes_one_review_a_day(hass):
 
 async def test_an_empty_answer_is_tried_again_with_less_text(hass):
     helper = Ai("")
-    big = [{"id": "m", "date": "2026-01-01", "sender": "S", "read": True, "body": "z" * 900}] * 3
+    big = [{"id": "m", "date": "2026-01-01", "sender": "S", "source": "NHS App", "body": "z" * 900}] * 3
     results = [{"id": "r", "date": "2026-01-01", "description": f"T{i}", "detail": "x" * 1000} for i in range(8)]
 
     async def steps(c):
@@ -179,11 +179,12 @@ async def test_saved_text_is_deleted_only_when_a_document_is_really_gone(hass):
         await _setup(hass, entry)
     c = entry.runtime_data
     c._doc_cache = {"a": {"text": "A"}, "b": {"text": "B"}, "drdoctor-1": {"text": "L"}}
-    none = {"items": None, "error": None}
-    await c._forget_old_text({"documents": [], "letters": none})
+    await c._forget_old_text({"documents": [], "third_party": {}, "errors": {}})
     assert set(c._doc_cache) == {"a", "b"}, "an empty list deletes no documents; DrDoctor is off so its text goes"
-    await c._forget_old_text({"documents": [{"id": "a"}], "letters": none})
-    assert set(c._doc_cache) == {"a"}
+    c._doc_cache["drdoctor-1"] = c._doc_cache["accurx-1"] = {"text": "L"}
+    failed = {"documents": [{"id": "a"}], "third_party": {"DrDoctor": [], "Accurx": [{"files": []}]}, "errors": {"DrDoctor": "down"}}
+    await c._forget_old_text(failed)
+    assert set(c._doc_cache) == {"a", "drdoctor-1"}, "a source that failed keeps its text"
 
 
 async def test_the_context_window_comes_from_the_ai_settings(hass):

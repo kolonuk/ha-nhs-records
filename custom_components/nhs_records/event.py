@@ -1,4 +1,4 @@
-"""An event for each new hospital letter, for automations such as a phone notification."""
+"""One event for every new message or letter, wherever it came from, for automations such as a phone notification."""
 from __future__ import annotations
 
 from homeassistant.components.event import EventEntity
@@ -9,26 +9,23 @@ from . import NhsConfigEntry
 from .coordinator import NhsCoordinator
 from .entity import NhsEntity
 
-NEW_LETTER = "new_letter"
-
 
 async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry,
                             async_add_entities: AddConfigEntryEntitiesCallback) -> None:
-    if entry.runtime_data.drdoctor_on:
-        async_add_entities([NewLetterEvent(entry.runtime_data, entry)])
+    async_add_entities([NewMessageEvent(entry.runtime_data, entry)])
 
 
-class NewLetterEvent(NhsEntity, EventEntity):
-    _attr_name = "DrDoctor new"
+class NewMessageEvent(NhsEntity, EventEntity):
+    _attr_name = "New message or letter"
     _attr_icon = "mdi:email-alert-outline"
-    _attr_event_types = [NEW_LETTER]
+    _attr_event_types = ["message", "letter"]
 
     def __init__(self, coordinator: NhsCoordinator, entry: NhsConfigEntry) -> None:
-        super().__init__(coordinator, entry, "drdoctor_new_letter")
+        super().__init__(coordinator, entry, "new_message")
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        self._announce()  # letters found by the refresh that ran before this entity existed
+        self._announce()  # what was found by the refresh that ran before this entity existed
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -37,7 +34,7 @@ class NewLetterEvent(NhsEntity, EventEntity):
 
     @callback
     def _announce(self) -> None:
-        for letter in self.coordinator.take_new_letters():
-            # The letter's text stays out of the event, because events are kept in Home Assistant's history.
-            self._trigger_event(NEW_LETTER, {k: letter[k] for k in ("date", "name", "hospital")})
+        for m in self.coordinator.take_new():
+            # The text stays out of the event, because events are kept in Home Assistant's history.
+            self._trigger_event(m["kind"], {k: m[k] for k in ("source", "sender", "title", "date")})
             self.async_write_ha_state()

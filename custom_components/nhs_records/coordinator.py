@@ -12,7 +12,7 @@ import aiohttp
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -21,15 +21,17 @@ from homeassistant.util import dt as dt_util
 from . import ai
 from . import documents as docs
 from . import normalise
+from .accurx import AccurxClient, new_accurx_client
 from .const import (
-    CONF_AI_ENTITY, CONF_AI_SCHEDULE, CONF_DRDOCTOR, CONF_EMAIL, CONF_EXTRA_ENTITIES, CONF_INTERVAL_HOURS, CONF_PASSWORD,
-    CONF_THIRD_PARTY, DEFAULT_INTERVAL_HOURS, DOMAIN, SCHEDULE_CHANGED, SCHEDULE_DAILY, SCHEDULE_OFF,
+    CONF_ACCURX, CONF_AI_ENTITY, CONF_AI_SCHEDULE, CONF_DRDOCTOR, CONF_EMAIL, CONF_EXTRA_ENTITIES, CONF_INTERVAL_HOURS,
+    CONF_PASSWORD, CONF_THIRD_PARTY, DEFAULT_INTERVAL_HOURS, DOMAIN, SCHEDULE_CHANGED, SCHEDULE_DAILY, SCHEDULE_OFF,
 )
 from .device import load_device, save_device
-from .drdoctor import ID_PREFIX, DrDoctorClient, new_drdoctor_client
+from .drdoctor import DrDoctorClient, new_drdoctor_client
 from .nhs_client import (
     NhsAuthExpired, NhsBadCredentials, NhsClient, NhsError, NhsNeedsCode, NhsRateLimited, new_client,
 )
+from .portal import PortalClient
 
 _LOGGER = logging.getLogger(__name__)
 MAX_RESULTS = 50
@@ -40,7 +42,6 @@ MAX_OCR_TRIES = 2
 AUTO_REVIEW_TRIES = 6
 AUTO_REVIEW_RETRY_SECONDS = 3600
 _NO_GP = {"upcoming": [], "past": []}
-_NO_LETTERS = {"items": None, "error": None}  # None: not known yet, which is different from no letters
 _NO_HOSPITAL = {"upcoming": [], "past": [], "attachments": []}
 
 
@@ -68,22 +69,19 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._wake = asyncio.Event()
         self._refused: set[str] = set()  # sections the NHS refuses even straight after signing in
         self._review_task: asyncio.Task | None = None
-        # Logging in replaces the device cookie, so a refresh and a mark-as-read must never overlap.
+        # Every sign-in replaces the device cookie, so two must never overlap.
         self._login_lock = asyncio.Lock()
         self._state_store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_state")
         self._dismissed: set[str] = set()
-        self._seen_letters: set[str] | None = None  # None until letters have been listed once
-        self._new_letters: list[dict[str, Any]] = []
+        self._seen: dict[str, set[str]] = {}  # the ids already known, for each source that has been listed
+        self._new: list[dict[str, Any]] = []
+        self._failed: set[str] = set()  # sections that could not be read in this refresh
 
     @property
     def ai_entity(self) -> str | None:
         return self._entry.options.get(CONF_AI_ENTITY) or None
 
-    @property
-    def drdoctor_on(self) -> bool:
-        return bool((self._entry.options.get(CONF_THIRD_PARTY) or {}).get(CONF_DRDOCTOR))
-
-    async def _remember_device(self, client: NhsClient | DrDoctorClient, used: str | None) -> None:
+    async def _remember_device(self, client: NhsClient | PortalClient, used: str | None) -> None:
         """NHS rotates the device cookie on every trusted login and the old one stops working,
         so the newest value is written to disk straight away, before anything else can fail."""
         new = client.device_cookie
@@ -125,42 +123,20 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     client = new_client()
                     await self._login(client)
                     data = await self._fetch(client, last_try=True)
-                data["letters"] = await self._letters()
+                lists, data["errors"] = await self._third_party()
+                data["third_party"] = dict(zip([s for s, _ in self._portals()], lists, strict=True))
+                data["messages"] = [normalise.with_files(m, self._doc_cache or {})
+                                    for m in normalise.merge_messages([data["nhs_messages"], *lists])]
                 await self._forget_old_text(data)
+                await self._note_new(data)
                 return data
             except (aiohttp.ClientError, NhsError) as err:
                 raise UpdateFailed(f"NHS refresh failed: {err}") from err
             finally:
                 await client.close()
 
-    async def async_mark_messages_read(self, ids: list[str] | None = None) -> int:
-        """Mark NHS App messages as read (all unread ones if no ids are given). Returns how many were changed."""
-        unread = [m["id"] for m in (self.data or {}).get("messages", []) if not m["read"]]
-        wanted = [i for i in (ids or unread) if i in unread]
-        if not wanted:
-            return 0
-        async with self._login_lock:
-            client = new_client()
-            try:
-                try:
-                    await self._login(client)
-                except (ConfigEntryAuthFailed, UpdateFailed) as err:
-                    raise HomeAssistantError(str(err)) from err
-                for message_id in wanted:
-                    await client.mark_message_read(message_id)
-            except (aiohttp.ClientError, NhsError) as err:
-                raise HomeAssistantError(f"Could not mark the message as read: {err}") from err
-            finally:
-                await client.close()
-        msgs, acts = normalise.mark_read(self.data["messages"], self.data["actions"], set(wanted))
-        self.async_set_updated_data({**self.data, "messages": msgs, "actions": acts})
-        return len(wanted)
-
     async def async_complete_action(self, uid: str) -> None:
-        """Tick an item off the to-do list. A message is marked read on the NHS side; anything else is just hidden."""
-        if uid.startswith("message-"):
-            await self.async_mark_messages_read([uid.removeprefix("message-")])
-            return
+        """Tick an item off the to-do list, which hides it."""
         self._dismissed.add(uid)
         await self._save_state()
         self.async_set_updated_data({**self.data, "actions": normalise.without_dismissed(self.data["actions"], {uid})})
@@ -175,18 +151,21 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if not last_try and name not in self._refused:
                 raise
             self._refused.add(name)
+            self._failed.add(name)
             _LOGGER.warning("The NHS refused part of the record: %s", err)
             return previous
         except (aiohttp.ClientError, NhsError) as err:
+            self._failed.add(name)
             _LOGGER.warning("Could not refresh part of the NHS record: %s", err)
             return previous
 
     async def _fetch(self, client: NhsClient, last_try: bool = False) -> dict[str, Any]:
         record = await client.record()
         prev = self.data or {}
+        self._failed = set() if isinstance((record.get("documents") or {}).get("data"), list) else {"documents"}
         gp = await self._optional("appointments", client.appointments, normalise.appointments, prev.get("gp_appointments", _NO_GP), last_try)
         hospital = await self._optional("hospital", client.hospital, normalise.hospital, prev.get("hospital", _NO_HOSPITAL), last_try)
-        messages = await self._optional("messages", client.messages, normalise.messages, prev.get("messages", []), last_try)
+        messages = await self._optional("messages", client.messages, normalise.messages, prev.get("nhs_messages", []), last_try)
         courses = await self._optional("courses", client.courses, normalise.courses, prev.get("courses", []), last_try)
         medications = normalise.medications((record.get("medications") or {}).get("data"))
         # A cancelled appointment drops out of the NHS App's list but the surgery's reminder message remains.
@@ -205,9 +184,9 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "hospital": hospital,
             "appointments": appointments,
             "courses": courses,
-            "messages": messages,
+            "nhs_messages": messages,
             "actions": await self._visible_actions(normalise.actions(
-                messages, hospital, today=dt_util.now().date(), medications=medications, unlisted=unlisted)),
+                hospital, today=dt_util.now().date(), medications=medications, unlisted=unlisted)),
             "updated": dt_util.utcnow().isoformat(),
         }
 
@@ -221,58 +200,79 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _save_state(self) -> None:
         state: dict[str, Any] = {"dismissed": sorted(self._dismissed)}
-        if self._seen_letters is not None:
-            state["seen_letters"] = sorted(self._seen_letters)
+        state["seen"] = {source: sorted(ids) for source, ids in self._seen.items()}
         await self._state_store.async_save(state)
 
-    async def _letters(self) -> dict[str, Any]:
-        """Hospital letters from DrDoctor. A failure here is reported on the letters sensor and never loses the
-        NHS record. It signs in separately, because the NHS App session does not cover DrDoctor."""
-        if not self.drdoctor_on:
-            return _NO_LETTERS
-        previous = (self.data or {}).get("letters", _NO_LETTERS)
-        client = new_drdoctor_client()
-        try:
-            device = await load_device(self.hass, self._entry)
+    async def _third_party(self) -> tuple[list[list[dict[str, Any]]], dict[str, str]]:
+        """Messages and letters from the services that are turned on, and what went wrong with any of them. A failure
+        never loses the NHS record. Each signs in separately, because the NHS App session does not cover them."""
+        lists, errors = [], {}
+        previous = (self.data or {}).get("third_party", {})
+        for source, new_portal_client in self._portals():
+            client = new_portal_client()
             try:
-                await client.begin(self._entry.data[CONF_EMAIL], self._entry.data[CONF_PASSWORD], device)
+                device = await load_device(self.hass, self._entry)
+                try:
+                    await client.begin(self._entry.data[CONF_EMAIL], self._entry.data[CONF_PASSWORD], device)
+                finally:
+                    await self._remember_device(client, device)
+                items = await client.messages()
+                await self._documents([f for m in items for f in m["files"]], client.download)
+            except Exception as err:  # noqa: BLE001 - whatever goes wrong here must not lose the NHS record
+                _LOGGER.warning("Could not refresh %s: %s", source, err)
+                errors[source] = str(err) or type(err).__name__
+                items = previous.get(source, [])
             finally:
-                await self._remember_device(client, device)
-            listed = await client.letters()
-            items = await self._documents(listed, lambda d: client.download(d["id"]))
-        except Exception as err:  # noqa: BLE001 - whatever goes wrong here must not lose the NHS record
-            _LOGGER.warning("Could not refresh DrDoctor letters: %s", err)
-            return {"items": previous["items"], "error": str(err) or type(err).__name__}
-        finally:
-            await client.close()
-        await self._note_new_letters(items)
-        return {"items": items, "error": None}
+                await client.close()
+            lists.append(items)
+        return lists, errors
+
+    def _portals(self) -> list[tuple[str, Callable[[], PortalClient]]]:
+        on = self._entry.options.get(CONF_THIRD_PARTY) or {}
+        known = ((CONF_DRDOCTOR, DrDoctorClient.source, new_drdoctor_client), (CONF_ACCURX, AccurxClient.source, new_accurx_client))
+        return [(source, make) for key, source, make in known if on.get(key)]
 
     async def _forget_old_text(self, data: dict[str, Any]) -> None:
-        """Delete the saved text of documents and letters that are no longer listed. An empty list might be a
-        fault at the other end, so it deletes nothing."""
+        """Delete the saved text of files that are no longer listed. A service that failed, or that lists nothing at
+        all, might be at fault, so its files are kept."""
         cache = self._doc_cache or {}
-        letters = data["letters"]
-        documents = {d["id"] for d in data["documents"]}
-        listed = documents | {d["id"] for d in letters["items"] or []}
+        listed = {d["id"] for d in data["documents"]}
+        keep_record = not listed
+        keep = []
+        for portal in (DrDoctorClient, AccurxClient):
+            items = data["third_party"].get(portal.source)
+            if items is not None and (not items or portal.source in data["errors"]):
+                keep.append(portal.prefix)
+            listed |= {f["id"] for m in items or [] for f in m["files"]}
+        prefixes = (DrDoctorClient.prefix, AccurxClient.prefix)
         gone = [did for did in cache if did not in listed and (
-            (not self.drdoctor_on or (letters["items"] and not letters["error"])) if str(did).startswith(ID_PREFIX) else documents)]
+            not str(did).startswith(tuple(keep)) if str(did).startswith(prefixes) else not keep_record)]
         for did in gone:
             del cache[did]
         if gone:
             await self._doc_store.async_save(cache)
 
-    async def _note_new_letters(self, items: list[dict[str, Any]]) -> None:
-        known = {d["id"] for d in items} | (self._seen_letters or set())
-        if self._seen_letters is not None:  # the letters already there when DrDoctor is turned on are not news
-            self._new_letters += [d for d in reversed(items) if d["id"] not in self._seen_letters]
-        if known != self._seen_letters:
-            self._seen_letters = known
+    async def _note_new(self, data: dict[str, Any]) -> None:
+        """Work out what has arrived since the last refresh, from every source. What is already there the first time
+        a source is listed is not news."""
+        arrived = normalise.inbox(data)
+        listed = {normalise.GP_RECORD: "documents", normalise.HOSPITAL_RECORD: "hospital", normalise.NHS_APP: "messages"}
+        sources = [s for s, part in listed.items() if part not in self._failed]
+        sources += [s for s in data["third_party"] if s not in data["errors"]]
+        seen = {s: ids for s, ids in self._seen.items() if s in listed or s in data["third_party"]}
+        everything = {i for ids in seen.values() for i in ids}
+        for m in reversed(arrived):
+            if m["source"] in seen and m["source"] in sources and not {m["id"], *m["also"]} & everything:
+                self._new.append(m)
+        for s in sources:
+            seen[s] = seen.get(s, set()) | {i for m in arrived for i in (m["id"], *m["also"]) if m["source"] == s}
+        if seen != self._seen:
+            self._seen = seen
             await self._save_state()
 
-    def take_new_letters(self) -> list[dict[str, Any]]:
-        """Letters not announced yet, oldest first. Each is handed out once."""
-        new, self._new_letters = self._new_letters, []
+    def take_new(self) -> list[dict[str, Any]]:
+        """Messages and letters not announced yet, oldest first. Each is handed out once."""
+        new, self._new = self._new, []
         return new
 
     async def _documents(self, items: list[dict[str, Any]],
@@ -397,8 +397,7 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._doc_store.async_save(self._doc_cache)
             if self.data:
                 self.data["documents"] = self._with_text(self.data["documents"])
-                if self.data["letters"]["items"]:
-                    self.data["letters"] = {**self.data["letters"], "items": self._with_text(self.data["letters"]["items"])}
+                self.data["messages"] = [normalise.with_files(m, self._doc_cache) for m in self.data["messages"]]
                 self.async_update_listeners()
 
     def _with_text(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -411,7 +410,9 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.ai_review = review if review and review.get("text") else None  # an empty answer is not a review
         state = await self._state_store.async_load() or {}
         self._dismissed = set(state.get("dismissed", []))
-        self._seen_letters = set(state["seen_letters"]) if "seen_letters" in state else None
+        self._seen = {source: set(ids) for source, ids in state.get("seen", {}).items()}
+        if "seen_letters" in state:  # saved by version 0.10
+            self._seen.setdefault(DrDoctorClient.source, set(state["seen_letters"]))
 
     async def async_ai_review(self) -> None:
         """Ask the chosen AI for a plain-English review of the record now (runs in the background)."""

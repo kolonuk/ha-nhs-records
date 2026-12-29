@@ -4,12 +4,11 @@ const SECTIONS = [
   ["actions", "To do"],
   ["ai_review", "AI review"],
   ["appointments", "Appointments"],
-  ["messages", "Messages"],
+  ["messages", "Messages and letters"],
   ["bmi_record", "Body measurements (GP record)"],
   ["test_results", "Test results"],
   ["test_values", "Test values (with earlier readings)"],
-  ["documents", "Documents and letters"],
-  ["letters", "DrDoctor"],
+  ["documents", "Documents in the GP record"],
   ["prescriptions", "Repeat prescriptions"],
   ["medicines", "Current medicines"],
 ];
@@ -146,30 +145,16 @@ class NhsRecordsPanel extends HTMLElement {
       }
       case "actions":
         return this._list((a.items || []).map((x) => h("li", {}, x.summary)), "Nothing needs doing.");
-      case "messages": {
-        const items = a.items || [];
-        const unread = items.filter((m) => !m.read);
-        const mark = (btn, ids) => {
-          btn.setAttribute("disabled", "");
-          btn.textContent = "Marking...";
-          this._hass.callService("nhs_records", "mark_message_read", ids ? { entity_id: state.entity_id, message_id: ids } : { entity_id: state.entity_id });
-        };
-        let all = null;
-        if (unread.length) {
-          all = h("button", { class: "ai" }, `Mark ${unread.length} as read`);
-          all.addEventListener("click", () => mark(all));
-        }
-        return [all, this._list(items.map((m) => {
-          let one = null;
-          if (!m.read) {
-            one = h("button", { class: "ai" }, "Mark as read");
-            one.addEventListener("click", () => mark(one, m.id));
-          }
-          return h("li", {}, h("details", {},
-            h("summary", {}, m.read ? "" : h("b", {}, "NEW "), h("b", {}, this._date(m.date)), " ", m.sender || "Message"),
-            h("pre", {}, m.body || ""), one));
-        }), "No messages.")];
-      }
+      case "messages":
+        return [
+          Object.entries(a.errors || {}).map(([source, why]) => h("p", {}, h("b", {}, `Could not refresh ${source}: `), why)),
+          this._list((a.items || []).map((m) => {
+            const title = [h("b", {}, this._date(m.date)), " ", m.sender, m.title ? `: ${m.title}` : "", h("span", { class: "updated" }, ` (${m.source})`)];
+            return h("li", {}, m.body ? h("details", {}, h("summary", {}, title),
+              m.ocr ? h("div", { class: "updated" }, "Read by AI from a scan, so it may contain mistakes.") : null, h("pre", {}, m.body))
+              : [title, " (can't be shown as text here)"]);
+          }), "No messages."),
+        ];
       case "appointments":
         return [
           h("h3", {}, "Upcoming"),
@@ -201,16 +186,6 @@ class NhsRecordsPanel extends HTMLElement {
           const why = d.kind === "pdf" || d.kind === "png" || d.kind === "jpg" || d.kind === "jpeg" ? " (a scan or image: can't be shown as text here)" : "";
           return h("li", {}, title, why);
         }), "No documents.");
-      case "letters":
-        return [
-          a.error ? h("p", {}, h("b", {}, "Could not refresh: "), a.error) : null,
-          a.error && !(a.items || []).length ? null : this._list((a.items || []).map((d) => {
-            const title = [h("b", {}, this._date(d.date)), " ", d.name, d.hospital ? ` (${d.hospital})` : ""];
-            return h("li", {}, d.text ? h("details", {}, h("summary", {}, title, d.ocr ? " (read from a scan)" : ""),
-              d.ocr ? h("div", { class: "updated" }, "Read by AI from a scan, so it may contain mistakes.") : null, h("pre", {}, d.text))
-              : [title, " (can't be shown as text here)"]);
-          }), "No letters."),
-        ];
       default:
         return null;
     }

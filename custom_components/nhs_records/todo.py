@@ -1,4 +1,4 @@
-"""A to-do list per person: things that need doing, worked out from the record. Ticking a message marks it read."""
+"""A to-do list per person: things that need doing, worked out from the record. Ticking one hides it."""
 from __future__ import annotations
 
 from homeassistant.components.todo import TodoItem, TodoItemStatus, TodoListEntity, TodoListEntityFeature
@@ -16,8 +16,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry,
 
 
 class NhsTodo(NhsEntity, TodoListEntity):
-    """Items appear and disappear as the NHS record changes. Ticking one off marks a message read on the NHS
-    side, and hides anything else (a prescription you have collected, an appointment you have rebooked)."""
+    """Items appear and disappear as the NHS record changes. Ticking one off hides it (a prescription you have collected, an appointment you have rebooked)."""
 
     _attr_name = "To do"
     _attr_icon = "mdi:clipboard-check-outline"

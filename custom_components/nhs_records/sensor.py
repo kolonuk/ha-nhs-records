@@ -1,6 +1,7 @@
 """Sensors: one device per linked person, one sensor per kind of record."""
 from __future__ import annotations
 
+from datetime import datetime, time
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
@@ -16,10 +17,9 @@ from .entity import NhsEntity
 async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry,
                             async_add_entities: AddConfigEntryEntitiesCallback) -> None:
     c = entry.runtime_data
-    letters = [LettersSensor(c, entry), LatestLetterSensor(c, entry)] if c.drdoctor_on else []
     async_add_entities([
-        *letters, TestResultsSensor(c, entry), LatestTestResultSensor(c, entry), NextAppointmentSensor(c, entry),
-        MessagesSensor(c, entry), ActionsSensor(c, entry), AiReviewSensor(c, entry), PrescriptionsSensor(c, entry), MedicinesSensor(c, entry),
+        TestResultsSensor(c, entry), LatestTestResultSensor(c, entry), NextAppointmentSensor(c, entry),
+        MessagesSensor(c, entry), LatestMessageSensor(c, entry), ActionsSensor(c, entry), AiReviewSensor(c, entry), PrescriptionsSensor(c, entry), MedicinesSensor(c, entry),
         DocumentsSensor(c, entry), HeightSensor(c, entry), WeightRecordSensor(c, entry), BmiRecordSensor(c, entry),
         BloodPressureRecordSensor(c, entry), TestValuesSensor(c, entry),
     ])
@@ -28,6 +28,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry,
 def to_datetime(value: str | None):
     """NHS appointment times have no time zone; they are in the Home Assistant time zone."""
     parsed = dt_util.parse_datetime(value) if value else None
+    if parsed is None and value and (day := dt_util.parse_date(value)):
+        parsed = datetime.combine(day, time())
     if parsed is None:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=dt_util.get_default_time_zone())
@@ -148,63 +150,49 @@ class DocumentsSensor(_ListSensor):
         return self._data["documents"]
 
 
-class LettersSensor(_Base):
-    """Hospital letters from DrDoctor. State is how many, or unknown if they have never been read."""
-
-    kind = "letters"
-
-    def __init__(self, c: NhsCoordinator, e: NhsConfigEntry) -> None:
-        super().__init__(c, e, "drdoctor_letters", "DrDoctor", "mdi:email-newsletter")
-
-    @property
-    def native_value(self) -> int | None:
-        items = self._data["letters"]["items"]
-        return None if items is None else len(items)
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        letters = self._data["letters"]
-        return {"kind": self.kind, "items": letters["items"] or [], "error": letters["error"], "updated": self._data["updated"]}
-
-
-class LatestLetterSensor(_Base):
-    """The date of the newest hospital letter."""
-
-    kind = "latest_letter"
-    _attr_device_class = SensorDeviceClass.DATE
-
-    def __init__(self, c: NhsCoordinator, e: NhsConfigEntry) -> None:
-        super().__init__(c, e, "drdoctor_latest_letter", "DrDoctor latest", "mdi:email-newsletter")
-
-    @property
-    def _latest(self) -> dict[str, Any]:
-        return next(iter(self._data["letters"]["items"] or []), {})
-
-    @property
-    def native_value(self):
-        return dt_util.parse_date(self._latest.get("date") or "")
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        return {"kind": self.kind, "name": self._latest.get("name"), "hospital": self._latest.get("hospital"),
-                "text": self._latest.get("text")}
-
-
 class MessagesSensor(_Base):
-    """Messages from your GP surgery and hospitals. State is how many are unread."""
+    """Messages and letters from every source. State is how many."""
 
     kind = "messages"
 
     def __init__(self, c: NhsCoordinator, e: NhsConfigEntry) -> None:
-        super().__init__(c, e, "messages", "Unread messages", "mdi:email-outline")
+        super().__init__(c, e, "messages", "Messages", "mdi:email-outline")
 
     @property
     def native_value(self) -> int:
-        return sum(1 for m in self._data["messages"] if not m["read"])
+        return len(self._data["messages"])
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {"kind": self.kind, "items": self._data["messages"], "updated": self._data["updated"]}
+        shown = ("id", "source", "kind", "sender", "date", "title", "body", "ocr")
+        return {"kind": self.kind, "items": [{k: m[k] for k in shown} for m in self._data["messages"]],
+                "errors": self._data["errors"], "updated": self._data["updated"]}
+
+
+class LatestMessageSensor(_Base):
+    """When the newest message or letter arrived, from any source, including documents in the GP record."""
+
+    kind = "latest_message"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, c: NhsCoordinator, e: NhsConfigEntry) -> None:
+        super().__init__(c, e, "latest_message", "Latest message or letter", "mdi:email-fast-outline")
+
+    @property
+    def _latest(self) -> tuple[Any, dict[str, Any]]:
+        now = dt_util.now()
+        dated = [(when, m) for m in normalise.inbox(self._data) if (when := to_datetime(m["date"])) and when <= now]
+        return max(dated, key=lambda x: x[0], default=(None, {}))
+
+    @property
+    def native_value(self):
+        return self._latest[0]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        m = self._latest[1]
+        return {"kind": self.kind, "type": m.get("kind"), "source": m.get("source"), "sender": m.get("sender"),
+                "title": m.get("title"), "text": m.get("body")}
 
 
 class ActionsSensor(_ListSensor):

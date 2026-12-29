@@ -34,7 +34,7 @@ def hospital(raw: dict[str, Any] | None) -> dict[str, list[dict[str, Any]]]:
     raw = raw or {}
     return {"upcoming": [_hospital_appointment(a) for a in raw.get("upcomingAppointments") or []],
             "past": [_hospital_appointment(a) for a in raw.get("historicalAppointments") or []],
-            "attachments": [{"id": a.get("id"), "type": a.get("type"), "status": a.get("status"),
+            "attachments": [{"id": a.get("id"), "type": a.get("type"),
                              "description": a.get("description"), "date": a.get("startDateTime"),
                              "organisation": a.get("organisation"), "action_required": bool(a.get("actionRequired"))}
                             for a in raw.get("attachments") or []]}
@@ -46,9 +46,15 @@ def merge_appointments(gp: dict[str, list[dict[str, Any]]], hosp: dict[str, list
             "past": sorted(gp["past"] + hosp["past"], key=key, reverse=True)}
 
 
+NHS_APP = "NHS App"
+GP_RECORD = "GP record"
+HOSPITAL_RECORD = "Hospital record"
+
+
 def messages(raw: dict[str, Any] | None) -> list[dict[str, Any]]:
-    out = [{"id": m.get("id"), "sender": m.get("sender"), "date": m.get("sentTime"), "body": m.get("body"),
-            "read": bool(m.get("read")), "flagged": bool(m.get("flagged"))}
+    """NHS App messages, in the shape every source shares (see portal.py)."""
+    out = [{"id": m.get("id"), "source": NHS_APP, "kind": "message", "sender": m.get("sender") or "NHS App",
+            "date": m.get("sentTime"), "title": None, "text": m.get("body") or "", "files": []}
            for m in (raw or {}).get("messages") or [] if not m.get("removed")]
     return sorted(out, key=lambda m: m["date"] or "", reverse=True)
 
@@ -75,7 +81,7 @@ def reminders(msgs: list[dict[str, Any]], tz: tzinfo) -> list[dict[str, Any]]:
     """Appointments mentioned by "this is a reminder of your appointment" messages (times are local)."""
     out = []
     for m in msgs:
-        found = _REMINDER.search(m.get("body") or "")
+        found = _REMINDER.search(m.get("text") or "")
         sent = _day(m.get("date"))
         if not found or not sent:
             continue
@@ -110,11 +116,11 @@ def with_unlisted(appts: dict[str, list[dict[str, Any]]], unlisted: list[dict[st
     return {"upcoming": sorted(upcoming, key=key), "past": sorted(past, key=key, reverse=True)}
 
 
-def actions(msgs: list[dict[str, Any]], hosp: dict[str, list[dict[str, Any]]], today: date,
+def actions(hosp: dict[str, list[dict[str, Any]]], today: date,
             medications: dict[str, list[dict[str, Any]]] | None = None, unlisted: list[dict[str, Any]] | None = None,
             rebook_days: int = 120, collect_days: int = 14) -> list[dict[str, Any]]:
-    """Things that need doing: prescriptions to collect, cancelled appointments to rebook, new documents,
-    unread messages."""
+    """Things that need doing: prescriptions to collect, cancelled appointments to rebook, and hospital
+    documents that need a response."""
     items: list[dict[str, Any]] = []
     meds = (medications or {}).get("current", []) + (medications or {}).get("acute", [])
     for m in sorted(meds, key=lambda m: m["date"] or "", reverse=True):
@@ -140,14 +146,10 @@ def actions(msgs: list[dict[str, Any]], hosp: dict[str, list[dict[str, Any]]], t
                           "summary": f"Rebook: {u['title']} on {start:%a} {start.day} {start:%b} at {start:%H:%M} "
                                      "(no longer in your NHS App appointments)", "description": u.get("location")})
     for a in hosp["attachments"]:
-        if a["action_required"] or (a.get("status") or "").lower() == "unread":
+        if a["action_required"]:
             items.append({"uid": f"document-{a['id']}",
-                          "summary": f"New hospital {a.get('type') or 'document'}: {a.get('description') or a.get('type')}",
+                          "summary": f"Hospital {a.get('type') or 'document'}: {a.get('description') or a.get('type')}",
                           "description": a.get("organisation") or None})
-    for m in msgs:
-        if not m["read"]:
-            items.append({"uid": f"message-{m['id']}", "summary": f"Read message from {m['sender']}",
-                          "description": (m["body"] or "")[:200] or None})
     return items
 
 
@@ -320,12 +322,6 @@ def still_dismissed(dismissed: set[str], items: list[dict[str, Any]]) -> set[str
     return dismissed & {a["uid"] for a in items}
 
 
-def mark_read(msgs: list[dict[str, Any]], acts: list[dict[str, Any]], ids: set[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """The message list and to-do items after the given messages have been marked read."""
-    return ([{**m, "read": True} if m["id"] in ids else m for m in msgs],
-            [a for a in acts if a["uid"] not in {f"message-{i}" for i in ids}])
-
-
 # "Coded entry - <name> (<5 character code>) <value> <unit> [<reference range>] - <flag>; <notes>"
 _VALUE = re.compile(r"^Coded entry - (?P<name>.+?) \((?P<code>[A-Za-z0-9.]{5})\)\s+(?P<value>-?\d+(?:\.\d+)?)\s*(?P<unit>[^\s\[;]*)"
                     r"\s*(?:\[(?P<range>[^\]]*)\])?\s*(?:-\s*(?P<flag>[A-Za-z ]+?))?\s*(?:;|$)")
@@ -356,17 +352,19 @@ def test_values(record: dict[str, Any] | None, history: int = 5) -> list[dict[st
     return sorted(out, key=lambda v: (v["flag"] is None, v["name"]))
 
 
-def record_parts(data: dict[str, Any]) -> dict[str, list[str] | None]:
+def record_parts(data: dict[str, Any]) -> dict[str, list[str]]:
     """What the record holds, as short labels, to tell whether anything has changed since the last AI review.
     Time passing is not a change, so an appointment moving from upcoming to past makes no difference."""
     meds, appts = data.get("medications") or {}, data.get("appointments") or {}
-    letters = (data.get("letters") or {}).get("items")
     label = lambda *values: "|".join(str(v or "") for v in values)  # noqa: E731
+    messages: dict[str, list[str]] = {}
+    for m in data.get("messages", []):
+        if m["source"] not in data.get("errors", {}):  # a source that failed says nothing about whether it changed
+            messages.setdefault(f"messages from {m['source']}", []).append(label(m["id"], bool(m.get("body"))))
     return {
+        **{source: sorted(ids) for source, ids in messages.items()},
         "results": sorted(label(r["id"]) for r in data.get("test_results", [])),
-        "messages": sorted(label(m["id"]) for m in data.get("messages", [])),
         "documents": sorted(label(d["id"], bool(d.get("text"))) for d in data.get("documents", [])),
-        "letters": None if letters is None else sorted(label(d["id"], bool(d.get("text"))) for d in letters),
         "medicines": sorted(label(m["name"], m.get("date")) for kind in meds.values() for m in kind),
         "prescriptions": sorted(label(c.get("name"), c.get("status"), c.get("last_issued")) for c in data.get("courses", [])),
         "appointments": sorted({label(a["start"], a["title"], (a.get("status") or "").lower() == "cancelled")
@@ -376,5 +374,47 @@ def record_parts(data: dict[str, Any]) -> dict[str, list[str] | None]:
 
 
 def parts_changed(old: dict[str, Any] | None, new: dict[str, Any]) -> bool:
-    """A part that could not be read this time (None) says nothing about whether it changed."""
-    return old is None or any(old.get(k) != v for k, v in new.items() if v is not None)
+    return old is None or any(old.get(k) != v for k, v in new.items())
+
+
+def with_files(m: dict[str, Any], texts: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """A message with its `body`: what it says, followed by the text of its files. A letter is only its file."""
+    parts = [m["text"]] if m["text"] else []
+    for f in m["files"]:
+        text = texts.get(f["id"], {}).get("text")
+        if f["name"]:
+            parts.append(f"[Attachment: {f['name']}]\n{text or 'This attachment cannot be shown as text here.'}")
+        elif text:
+            parts.append(text)
+    return {**m, "body": "\n\n".join(parts) or None, "ocr": any(texts.get(f["id"], {}).get("ocr") for f in m["files"])}
+
+
+def _same(m: dict[str, Any]) -> str:
+    return re.sub(r"\W+", "", re.sub(r"https?://\S+", "", m["text"] or "")).lower()
+
+
+def merge_messages(sources: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Every source in one list, newest first. A message can arrive by two routes (Accurx also sends through the NHS
+    App): only the first source's copy is kept, and `also` remembers the ids of the others."""
+    out: list[dict[str, Any]] = []
+    for items in sources:
+        for m in items:
+            text, day = _same(m), _day(m["date"])
+            twin = next((o for o in out if o["source"] != m["source"] and text and _same(o) == text and day
+                         and (other := _day(o["date"])) and abs((other - day).days) <= 1), None)
+            if twin:
+                twin["also"] = [*twin["also"], m["id"]]
+            else:
+                out.append({**m, "also": []})
+    return sorted(out, key=lambda m: m["date"] or "", reverse=True)
+
+
+def inbox(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Everything that arrives: messages and letters from every source, and the documents in the GP and hospital
+    records. Newest first."""
+    record = [{"id": d["id"], "source": GP_RECORD, "kind": "letter", "sender": GP_RECORD, "date": d["date"],
+               "title": d["name"], "body": d.get("text"), "also": []} for d in data["documents"] if d["id"]]
+    hospital = [{"id": a["id"], "source": HOSPITAL_RECORD, "kind": "letter", "sender": a.get("organisation") or "Hospital", "date": a["date"],
+                 "title": a.get("description") or a.get("type") or "Document", "body": None, "also": []}
+                for a in data["hospital"]["attachments"] if a["id"]]
+    return sorted(data["messages"] + record + hospital, key=lambda m: m["date"] or "", reverse=True)

@@ -230,8 +230,10 @@ def build_review(data: dict[str, Any], today: str, extra: list[Any] | None = Non
     appts = data.get("appointments", {"upcoming": [], "past": []})
     label = lambda a: f" ({a['status']})" if (a.get("status") or "").lower() not in _NO_LABEL else ""  # noqa: E731
     notable = [v for v in data.get("test_values", []) if v.get("flag") or "A1c" in v["name"]][:10]
-    letters = sorted([d for d in data.get("documents", []) + ((data.get("letters") or {}).get("items") or []) if d.get("text")],
-                     key=lambda d: d.get("date") or "", reverse=True)
+    messages = data.get("messages", [])
+    letters = sorted([(d.get("date") or "", d["name"], d["text"]) for d in data.get("documents", []) if d.get("text")]
+                     + [(x.get("date") or "", f"{x.get('title') or 'Letter'} from {x.get('sender')}", x["body"])
+                        for x in messages if x.get("kind") == "letter" and x.get("body")], reverse=True)
     sections = [
         _Section("MEASUREMENTS RECORDED BY THE GP:", 4, measured),
         _Section("OTHER HEALTH DATA FROM HOME ASSISTANT (watch, scales, sleep machine; the last few days):", 26,
@@ -253,10 +255,10 @@ def build_review(data: dict[str, Any], today: str, extra: list[Any] | None = Non
         _Section("TEST RESULTS (newest first):", 10,
                  texts=[(f"- {_day(r.get('date'))} {r.get('description')}: ", _clip(r.get("detail"), 1000)) for r in data.get("test_results", [])[:8]]),
         _Section("MESSAGES (newest first):", 5,
-                 texts=[(f"- {_day(x.get('date'))} from {x.get('sender')} ({'read' if x.get('read') else 'unread'}): ", _clip(x.get("body"), 1000))
-                        for x in data.get("messages", [])[:3]]),
+                 texts=[(f"- {_day(x.get('date'))} from {x.get('sender')}: ", _clip(x.get("body"), 1000))
+                        for x in [x for x in messages if x.get("kind") != "letter"][:4]]),
         _Section("LETTERS AND DOCUMENTS (newest first):", 18,
-                 texts=[(f"- {_day(d.get('date'))} {d['name']}: ", _clip(d["text"], 4000)) for d in letters[:6]]),
+                 texts=[(f"- {_day(when)} {name}: ", _clip(text, 4000)) for when, name, text in letters[:6]]),
     ]
     sections = [s for s in sections if s.need()]
     out = [f"Today is {today}."]

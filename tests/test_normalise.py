@@ -93,7 +93,8 @@ def test_messages_are_listed_newest_first_and_removed_ones_dropped():
         {"id": "m3", "sender": "X", "sentTime": "2026-12-13T09:00:00Z", "body": "Gone", "read": False, "flagged": False, "removed": True},
     ]})
     assert [m["id"] for m in out] == ["m2", "m1"]
-    assert out[0] == {"id": "m2", "sender": "HOSPITAL", "date": "2026-12-12T09:00:00Z", "body": "New", "read": False, "flagged": True}
+    assert out[0] == {"id": "m2", "source": "NHS App", "kind": "message", "sender": "HOSPITAL", "date": "2026-12-12T09:00:00Z",
+                      "title": None, "text": "New", "files": []}
     assert n.messages(None) == [] and n.messages({}) == []
 
 
@@ -110,7 +111,7 @@ def test_hospital_appointments_attachments_and_status_are_flattened():
                                   "session": "Example NHS Trust", "location": "Ward 3", "source": "hospital",
                                   "status": "booked", "action_required": False}
     assert out["past"][0]["status"] == "cancelled" and out["past"][0]["title"] == "Sleep medicine"
-    assert out["attachments"] == [{"id": "a1", "type": "document", "status": "unread", "description": "Clinic letter",
+    assert out["attachments"] == [{"id": "a1", "type": "document", "description": "Clinic letter",
                                    "date": "2026-12-01T00:00:00", "organisation": "Example NHS Trust", "action_required": True}]
     assert n.hospital(None) == {"upcoming": [], "past": [], "attachments": []}
 
@@ -123,28 +124,25 @@ def test_hospital_and_gp_appointments_merge_newest_first():
     assert [a["title"] for a in out["past"]] == ["Hosp past", "GP past"]    # most recent first
 
 
-def test_actions_unread_messages_unread_documents_and_cancelled_appointments():
+def test_actions_documents_needing_a_response_and_cancelled_appointments():
     from datetime import date
-    messages = [{"id": "m1", "sender": "GP SURGERY", "body": "Please book a review", "read": False},
-                {"id": "m2", "sender": "OTHER", "body": "Seen", "read": True}]
     hospital = {"attachments": [{"id": "a1", "type": "document", "status": "unread", "description": "Clinic letter", "action_required": True},
                                 {"id": "a2", "type": "document", "status": "read", "description": "Old", "action_required": False}],
                 "upcoming": [],
                 "past": [{"id": "h2", "start": "2026-11-20T10:00:00", "title": "Sleep medicine", "status": "cancelled"},
                          {"id": "h3", "start": "2026-11-21T10:00:00", "title": "Dental", "status": "fulfilled"},
                          {"id": "h4", "start": "2025-01-01T10:00:00", "title": "Ancient", "status": "cancelled"}]}
-    items = n.actions(messages, hospital, today=date(2026, 12, 18))
-    assert [i["uid"] for i in items] == ["rebook-h2", "document-a1", "message-m1"]
+    items = n.actions(hospital, today=date(2026, 12, 18))
+    assert [i["uid"] for i in items] == ["rebook-h2", "document-a1"]
     assert items[0]["summary"] == "Rebook: Sleep medicine (cancelled 20 Nov 2026)"
-    assert items[1]["summary"] == "New hospital document: Clinic letter"
-    assert items[2]["summary"] == "Read message from GP SURGERY" and items[2]["description"] == "Please book a review"
+    assert items[1]["summary"] == "Hospital document: Clinic letter"
 
 
 def test_a_cancelled_appointment_that_has_been_rebooked_is_not_an_action():
     from datetime import date
     hospital = {"attachments": [], "upcoming": [{"id": "u", "start": "2027-01-10T10:00:00", "title": "Sleep medicine", "status": "booked"}],
                 "past": [{"id": "h2", "start": "2026-11-20T10:00:00", "title": "Sleep medicine", "status": "cancelled"}]}
-    assert n.actions([], hospital, today=date(2026, 12, 18)) == []
+    assert n.actions(hospital, today=date(2026, 12, 18)) == []
 
 
 def test_course_status_and_last_issue_date_are_read_from_the_details_text():
@@ -200,23 +198,23 @@ def test_only_repeat_medicines_and_recent_courses_are_current_older_courses_are_
 
 
 def test_a_medicine_issued_in_the_last_two_weeks_is_a_collect_reminder_that_expires():
-    items = n.actions([], _NO_HOSP, today=_date(2026, 12, 18), medications=_meds())
+    items = n.actions(_NO_HOSP, today=_date(2026, 12, 18), medications=_meds())
     assert [i["uid"] for i in items] == ["collect-2026-12-16-ferrous sulfate 200mg tablets"]
     assert items[0]["summary"] == "Collect prescription: Ferrous sulfate 200mg tablets (issued 16 Dec 2026)"
-    assert n.actions([], _NO_HOSP, today=_date(2027, 1, 20), medications=_meds()) == []
+    assert n.actions(_NO_HOSP, today=_date(2027, 1, 20), medications=_meds()) == []
 
 
 def test_a_cancelled_appointment_is_not_an_action_if_a_later_one_was_attended():
     hosp = {"attachments": [], "upcoming": [],
             "past": [{"id": "h1", "start": "2026-09-07T10:00:00+00:00", "title": "ENT", "status": "fulfilled"},
                      {"id": "h2", "start": "2026-08-28T08:30:00+00:00", "title": "ENT", "status": "cancelled"}]}
-    assert n.actions([], hosp, today=_date(2026, 9, 20)) == []
+    assert n.actions(hosp, today=_date(2026, 9, 20)) == []
 
 
 def test_reminder_messages_are_parsed_with_their_local_time():
-    msgs = [{"id": "m1", "date": "2026-12-11T10:00:00Z", "body": "Dear Mr X, This is a reminder of your appointment which is booked for Fri 18 Dec at 9:35am at Example Health Centre. If this..."},
-            {"id": "m2", "date": "2026-12-11T10:00:00Z", "body": "Thank you for attending"},
-            {"id": "m3", "date": "2026-12-07T10:00:00Z", "body": "booked for Mon 14 Dec at 12:05pm at Example Health Centre."}]
+    msgs = [{"id": "m1", "date": "2026-12-11T10:00:00Z", "text": "Dear Mr X, This is a reminder of your appointment which is booked for Fri 18 Dec at 9:35am at Example Health Centre. If this..."},
+            {"id": "m2", "date": "2026-12-11T10:00:00Z", "text": "Thank you for attending"},
+            {"id": "m3", "date": "2026-12-07T10:00:00Z", "text": "booked for Mon 14 Dec at 12:05pm at Example Health Centre."}]
     out = n.reminders(msgs, tz=_LONDON)
     assert out == [{"id": "m1", "start": _dt(2026, 12, 18, 9, 35, tzinfo=_LONDON), "location": "Example Health Centre"},
                    {"id": "m3", "start": _dt(2026, 12, 14, 12, 5, tzinfo=_LONDON), "location": "Example Health Centre"}]
@@ -242,7 +240,7 @@ def test_summer_times_are_matched_in_local_time_not_utc():
 def test_a_cancelled_gp_appointment_that_is_today_or_later_needs_rebooking():
     unlisted = [{"id": "reminder-m1", "start": "2026-12-18T09:35:00+00:00", "title": "GP appointment", "status": "cancelled", "source": "reminder"},
                 {"id": "reminder-m0", "start": "2026-12-01T09:35:00+00:00", "title": "GP appointment", "status": "cancelled", "source": "reminder"}]
-    items = n.actions([], _NO_HOSP, today=_date(2026, 12, 18), unlisted=unlisted)
+    items = n.actions(_NO_HOSP, today=_date(2026, 12, 18), unlisted=unlisted)
     assert [i["uid"] for i in items] == ["rebook-reminder-m1"]
     assert items[0]["summary"] == "Rebook: GP appointment on Fri 18 Dec at 09:35 (no longer in your NHS App appointments)"
 
@@ -260,15 +258,6 @@ def test_dismissed_actions_are_hidden_and_forgotten_once_they_no_longer_apply():
     assert [a["uid"] for a in n.without_dismissed(acts, {"rebook-y"})] == ["collect-x", "message-1"]
     # a dismissed item that is no longer raised (it was resolved) is dropped from the dismissed set
     assert n.still_dismissed({"rebook-y", "gone-z"}, acts) == {"rebook-y"}
-
-
-def test_marking_messages_read_updates_the_list_and_drops_their_action_items():
-    msgs = [{"id": "1", "read": False}, {"id": "2", "read": False}, {"id": "3", "read": True}]
-    acts = [{"uid": "message-1"}, {"uid": "message-2"}, {"uid": "collect-x"}]
-    new_msgs, new_acts = n.mark_read(msgs, acts, {"1"})
-    assert [(m["id"], m["read"]) for m in new_msgs] == [("1", True), ("2", False), ("3", True)]
-    assert [a["uid"] for a in new_acts] == ["message-2", "collect-x"]
-    assert msgs[0]["read"] is False  # the originals are not changed
 
 
 def test_blood_pressure_readings_pair_systolic_and_diastolic_from_the_same_visit():
@@ -336,3 +325,22 @@ def test_message_paging_moves_on_by_the_number_received_until_nhs_says_there_are
     assert next_message_index(4, {"canLoadMore": False, "messages": [{}]}) is None
     assert next_message_index(4, {"canLoadMore": True, "messages": []}) is None  # never loop on an empty page
     assert next_message_index(0, {"messages": [{}]}) is None
+
+
+def _message(uid, source, text, date="2026-03-03T09:00:00Z", files=()):
+    return {"id": uid, "source": source, "kind": "message", "sender": "S", "date": date, "title": None, "text": text, "files": list(files)}
+
+
+def test_a_message_that_came_by_two_routes_is_shown_once():
+    out = n.merge_messages([[_message("1", "NHS App", "Please book: https://a.example/1")],
+                            [_message("accurx-9", "Accurx", "Please book: https://b.example/2", "2026-03-02T23:00:00Z"),
+                             _message("accurx-8", "Accurx", "Please book:", "2026-01-01T09:00:00Z")]])
+    assert [(m["id"], m["also"]) for m in out] == [("1", ["accurx-9"]), ("accurx-8", [])]
+
+
+def test_a_message_body_includes_its_attachments():
+    m = _message("1", "Accurx", "See attached", files=[{"id": "f1", "name": "plan.docx"}, {"id": "f2", "name": "scan.png"}])
+    out = n.with_files(m, {"f1": {"text": "Eat well", "ocr": True}})
+    assert out["body"] == ("See attached\n\n[Attachment: plan.docx]\nEat well\n\n"
+                           "[Attachment: scan.png]\nThis attachment cannot be shown as text here.")
+    assert out["ocr"] and n.with_files(_message("2", "DrDoctor", None, files=[{"id": "f3", "name": None}]), {})["body"] is None
