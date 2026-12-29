@@ -13,7 +13,7 @@ from . import NhsConfigEntry, normalise
 from .coordinator import NhsCoordinator
 from .entity import NhsEntity
 
-MAX_VISITS = 50  # the newest ones; the whole history would make the sensor very large
+MAX_VISITS = 200  # the newest ones; the whole history would make the sensor very large
 MAX_RESULTS = 200
 
 

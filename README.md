@@ -12,7 +12,7 @@ Myself, I know it's safe, because I wrote it for a particular purpose just for m
 
 ## What you get
 
-- An **NHS** page in the Home Assistant sidebar, for each person you link. It shows what needs doing, GP and hospital appointments, messages, test results, letters and documents you can open and read, repeat prescriptions and current medicines.
+- An **NHS** page in the Home Assistant sidebar, for each person you link. From the top: the AI review, what needs doing, appointments, prescriptions and medicines, test results, then one list of documents, messages, letters and GP visits, newest first.
 - A **to-do list** that fills itself: cancelled hospital appointments to rebook, hospital documents that need a response, and prescriptions to collect. Tick an item to hide it.
 - A **health calendar** with appointments and test results. A GP appointment that has been cancelled (it's gone from your NHS App list but the surgery's reminder message is still there) shows as *Cancelled*, and gets a rebook item on the to-do list.
 - An optional **AI helper**: reads scanned letters, and writes a plain-English review of your record (see below).
@@ -28,7 +28,7 @@ Myself, I know it's safe, because I wrote it for a particular purpose just for m
   | Actions needed | How many things need doing |
   | Repeat prescriptions | Your repeat medicines |
   | Current medicines | What you're currently prescribed |
-  | GP visits | Dated entries in your GP record: who you saw, where, and what was written down. Includes phone calls and notes the practice made. Lists the newest 50. Only from practices that use SystmOne |
+  | GP visits | Dated entries in your GP record: who you saw, where, and what was written down. Includes phone calls and notes the practice made. Lists the newest 200. Only from practices that use SystmOne |
   | Documents | Letters and documents, with their text where it can be read |
   | Height, Weight, BMI (GP record) | What your GP practice has recorded, with the history |
   | AI review | The AI helper's review (only if you turn it on) |
