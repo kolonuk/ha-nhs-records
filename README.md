@@ -2,7 +2,7 @@
 
 <img src="custom_components/nhs_records/brand/icon.png" width="96" align="right" alt="">
 
-See your NHS health record in Home Assistant: test results, appointments, repeat prescriptions, medicines and documents, on a page in the sidebar and as sensors you can use in automations.
+See your NHS health record in Home Assistant: GP record, test results, appointments, messages, letters and prescriptions, on a page in the sidebar and as sensors you can use in automations. [sources.md](sources.md) lists where the data comes from, and what's planned.
 
 Not affiliated with the NHS.
 
@@ -127,14 +127,12 @@ Once they turn it on, older test results appear by themselves: straight away if 
 
 These aren't in the plugin yet. The current developer has no data in these sections, so can't see what the NHS sends or check that it works. They need someone who **does** have data there to develop and test them.
 
-| Missing | Where the data comes from |
-| --- | --- |
-| Allergies | GP record (NHS App) |
-| Health problems and conditions | GP record (NHS App) |
-| Vaccinations | GP record (NHS App) |
-| GP visits for practices that don't use SystmOne, such as EMIS | GP record (NHS App) |
-| Hospital referrals, waiting times and patient-initiated follow-up | Hospital section of the NHS App |
-| Appointments and forms | DrDoctor |
+- Allergies, health problems and vaccinations
+- GP visits for practices that don't use SystmOne, such as EMIS
+- Hospital referrals, waiting times and patient-initiated follow-up
+- DrDoctor appointments and forms
+
+[sources.md](sources.md) has the full list for each source, and ideas for new ones.
 
 The rest of the plugin has only been tested with a practice that uses SystmOne. Reports from people at EMIS practices are welcome, whether it works or not.
 
