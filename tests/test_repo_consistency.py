@@ -95,7 +95,11 @@ def test_options_fields_have_labels_and_descriptions():
     step = load("translations/en.json")["options"]["step"]["init"]
     for field in re.findall(r'(?:Required|Optional)\((CONF_\w+)', (INTEGRATION / "config_flow.py").read_text().split("class NhsRecordsOptionsFlow")[1]):
         key = re.search(rf'{field} = "(\w+)"', (INTEGRATION / "const.py").read_text()).group(1)
-        assert key in step["data"] and key in step["data_description"], f"options field {key} needs a label and a description"
+        if key in step["sections"]:
+            assert step["sections"][key]["name"]
+            continue
+        texts = [step, *step["sections"].values()]
+        assert any(key in t["data"] and key in t["data_description"] for t in texts), f"options field {key} needs a label and a description"
 
 
 # -------------------------------------------------------- personal data

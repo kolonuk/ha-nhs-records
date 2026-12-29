@@ -10,6 +10,9 @@ from typing import Any
 
 from custom_components.nhs_records.nhs_client import NhsBadCode, NhsBadCredentials, NhsNeedsCode
 
+LETTER = {"id": "drdoctor-letter-1", "date": "2026-02-03", "name": "Clinical letter", "hospital": "Example Hospital",
+          "extension": "pdf"}
+
 
 class StandInClient:
     def __init__(self, *, needs_code: bool = False, password: str = "secret", next_device: str = "cookie-2",
@@ -62,3 +65,31 @@ class StandInClient:
 
     async def mark_message_read(self, message_id: str) -> None:
         self.marked_read.append(message_id)
+
+
+class StandInDrDoctor:
+    """The same idea for DrDoctorClient. `error` is raised when signing in."""
+
+    def __init__(self, letters: list[dict[str, Any]] | None = None, error: Exception | None = None) -> None:
+        self.listed = [LETTER] if letters is None else letters
+        self.error = error
+        self.device_cookie: str | None = None
+        self.used: list[str | None] = []
+        self.downloads: list[str] = []
+        self.closed = False
+
+    async def begin(self, email: str, password: str, device_cookie: str | None) -> None:
+        self.used.append(device_cookie)
+        self.device_cookie = f"{device_cookie}-drdoctor"
+        if self.error:
+            raise self.error
+
+    async def letters(self) -> list[dict[str, Any]]:
+        return [dict(x) for x in self.listed]
+
+    async def download(self, letter_id: str) -> bytes:
+        self.downloads.append(letter_id)
+        return b"The text of the letter"
+
+    async def close(self) -> None:
+        self.closed = True

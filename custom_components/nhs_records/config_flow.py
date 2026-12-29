@@ -8,14 +8,17 @@ import aiohttp
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlowWithReload
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers.selector import (
-    EntitySelector, EntitySelectorConfig, NumberSelector, NumberSelectorConfig, NumberSelectorMode,
+    BooleanSelector, EntitySelector, EntitySelectorConfig, NumberSelector, NumberSelectorConfig, NumberSelectorMode,
+    SelectSelector, SelectSelectorConfig, SelectSelectorMode,
     TextSelector, TextSelectorConfig, TextSelectorType,
 )
 
 from .const import (
-    CONF_AI_ENTITY, CONF_DEVICE, CONF_EXTRA_ENTITIES, CONF_EMAIL, CONF_INTERVAL_HOURS, CONF_PASSWORD, CONF_PERSON,
-    DEFAULT_INTERVAL_HOURS, DOMAIN, MAX_INTERVAL_HOURS, MIN_INTERVAL_HOURS,
+    CONF_AI_ENTITY, CONF_AI_SCHEDULE, CONF_DEVICE, CONF_DRDOCTOR, CONF_EMAIL, CONF_EXTRA_ENTITIES, CONF_INTERVAL_HOURS, CONF_PASSWORD,
+    CONF_PERSON, CONF_THIRD_PARTY, DEFAULT_INTERVAL_HOURS, DOMAIN, MAX_INTERVAL_HOURS, MIN_INTERVAL_HOURS,
+    SCHEDULE_CHANGED, SCHEDULE_DAILY, SCHEDULE_OFF,
 )
 from .device import load_device, save_device
 from .nhs_client import NhsBadCode, NhsBadCredentials, NhsClient, NhsError, NhsRateLimited, new_client
@@ -157,10 +160,12 @@ class NhsRecordsOptionsFlow(OptionsFlowWithReload):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
             options = {CONF_INTERVAL_HOURS: int(user_input[CONF_INTERVAL_HOURS])}
+            options[CONF_AI_SCHEDULE] = user_input[CONF_AI_SCHEDULE]
             if user_input.get(CONF_AI_ENTITY):
                 options[CONF_AI_ENTITY] = user_input[CONF_AI_ENTITY]
             if user_input.get(CONF_EXTRA_ENTITIES):
                 options[CONF_EXTRA_ENTITIES] = user_input[CONF_EXTRA_ENTITIES]
+            options[CONF_THIRD_PARTY] = user_input[CONF_THIRD_PARTY]
             return self.async_create_entry(data=options)
         opts = self.config_entry.options
         schema = vol.Schema({
@@ -169,7 +174,13 @@ class NhsRecordsOptionsFlow(OptionsFlowWithReload):
                                      unit_of_measurement="hours")),
             vol.Optional(CONF_AI_ENTITY, description={"suggested_value": opts.get(CONF_AI_ENTITY)}):
                 EntitySelector(EntitySelectorConfig(domain="ai_task")),
+            vol.Required(CONF_AI_SCHEDULE, default=opts.get(CONF_AI_SCHEDULE, SCHEDULE_CHANGED)): SelectSelector(
+                SelectSelectorConfig(options=[SCHEDULE_CHANGED, SCHEDULE_DAILY, SCHEDULE_OFF], translation_key=CONF_AI_SCHEDULE,
+                                     mode=SelectSelectorMode.DROPDOWN)),
             vol.Optional(CONF_EXTRA_ENTITIES, description={"suggested_value": opts.get(CONF_EXTRA_ENTITIES)}):
                 EntitySelector(EntitySelectorConfig(domain="sensor", multiple=True)),
+            vol.Required(CONF_THIRD_PARTY): section(vol.Schema({
+                vol.Required(CONF_DRDOCTOR, default=(opts.get(CONF_THIRD_PARTY) or {}).get(CONF_DRDOCTOR, False)): BooleanSelector(),
+            }), {"collapsed": False}),
         })
         return self.async_show_form(step_id="init", data_schema=schema)

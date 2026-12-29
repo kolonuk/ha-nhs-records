@@ -16,8 +16,9 @@ from .entity import NhsEntity
 async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry,
                             async_add_entities: AddConfigEntryEntitiesCallback) -> None:
     c = entry.runtime_data
+    letters = [LettersSensor(c, entry), LatestLetterSensor(c, entry)] if c.drdoctor_on else []
     async_add_entities([
-        TestResultsSensor(c, entry), LatestTestResultSensor(c, entry), NextAppointmentSensor(c, entry),
+        *letters, TestResultsSensor(c, entry), LatestTestResultSensor(c, entry), NextAppointmentSensor(c, entry),
         MessagesSensor(c, entry), ActionsSensor(c, entry), AiReviewSensor(c, entry), PrescriptionsSensor(c, entry), MedicinesSensor(c, entry),
         DocumentsSensor(c, entry), HeightSensor(c, entry), WeightRecordSensor(c, entry), BmiRecordSensor(c, entry),
         BloodPressureRecordSensor(c, entry), TestValuesSensor(c, entry),
@@ -147,6 +148,48 @@ class DocumentsSensor(_ListSensor):
         return self._data["documents"]
 
 
+class LettersSensor(_Base):
+    """Hospital letters from DrDoctor. State is how many, or unknown if they have never been read."""
+
+    kind = "letters"
+
+    def __init__(self, c: NhsCoordinator, e: NhsConfigEntry) -> None:
+        super().__init__(c, e, "drdoctor_letters", "DrDoctor", "mdi:email-newsletter")
+
+    @property
+    def native_value(self) -> int | None:
+        items = self._data["letters"]["items"]
+        return None if items is None else len(items)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        letters = self._data["letters"]
+        return {"kind": self.kind, "items": letters["items"] or [], "error": letters["error"], "updated": self._data["updated"]}
+
+
+class LatestLetterSensor(_Base):
+    """The date of the newest hospital letter."""
+
+    kind = "latest_letter"
+    _attr_device_class = SensorDeviceClass.DATE
+
+    def __init__(self, c: NhsCoordinator, e: NhsConfigEntry) -> None:
+        super().__init__(c, e, "drdoctor_latest_letter", "DrDoctor latest", "mdi:email-newsletter")
+
+    @property
+    def _latest(self) -> dict[str, Any]:
+        return next(iter(self._data["letters"]["items"] or []), {})
+
+    @property
+    def native_value(self):
+        return dt_util.parse_date(self._latest.get("date") or "")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"kind": self.kind, "name": self._latest.get("name"), "hospital": self._latest.get("hospital"),
+                "text": self._latest.get("text")}
+
+
 class MessagesSensor(_Base):
     """Messages from your GP surgery and hospitals. State is how many are unread."""
 
@@ -192,13 +235,15 @@ class AiReviewSensor(_Base):
             return "Off"
         if c.ai_busy:
             return "Working"
-        return "Ready" if c.ai_review else "Failed" if c.ai_error else "Not yet written"
+        return "Failed" if c.ai_error else "Ready" if c.ai_review else "Not yet written"
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         c = self.coordinator
         return {"kind": self.kind, "enabled": bool(c.ai_entity), "busy": c.ai_busy,
                 "text": (c.ai_review or {}).get("text"), "written": (c.ai_review or {}).get("updated"),
+                "sensors_without_a_value": (c.ai_review or {}).get("no_value") or [],
+                "sensors_without_room": (c.ai_review or {}).get("no_room") or [],
                 "error": c.ai_error}
 
 

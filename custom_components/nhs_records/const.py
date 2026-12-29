@@ -9,6 +9,12 @@ CONF_DEVICE = "device_cookie"
 CONF_INTERVAL_HOURS = "interval_hours"
 CONF_AI_ENTITY = "ai_entity"
 CONF_EXTRA_ENTITIES = "extra_entities"
+CONF_AI_SCHEDULE = "ai_schedule"
+SCHEDULE_OFF = "off"
+SCHEDULE_CHANGED = "changed"
+SCHEDULE_DAILY = "daily"
+CONF_THIRD_PARTY = "third_party"
+CONF_DRDOCTOR = "drdoctor"
 
 DEFAULT_INTERVAL_HOURS = 24
 MIN_INTERVAL_HOURS = 1

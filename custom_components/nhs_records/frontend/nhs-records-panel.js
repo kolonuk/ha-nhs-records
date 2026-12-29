@@ -9,6 +9,7 @@ const SECTIONS = [
   ["test_results", "Test results"],
   ["test_values", "Test values (with earlier readings)"],
   ["documents", "Documents and letters"],
+  ["letters", "DrDoctor"],
   ["prescriptions", "Repeat prescriptions"],
   ["medicines", "Current medicines"],
 ];
@@ -57,7 +58,6 @@ class NhsRecordsPanel extends HTMLElement {
       const deviceId = registry[id].device_id || id;
       const device = (this._hass.devices || {})[deviceId];
       if (!people.has(deviceId)) people.set(deviceId, { name: device ? device.name_by_user || device.name : "NHS", kinds: {} });
-      if (id.startsWith("button.")) people.get(deviceId).button = id;
       const kind = state.attributes.kind;
       if (kind) people.get(deviceId).kinds[kind] = state;
     }
@@ -71,6 +71,30 @@ class NhsRecordsPanel extends HTMLElement {
     const lang = (this._hass.locale && this._hass.locale.language) || undefined;
     const opts = withTime ? { dateStyle: "medium", timeStyle: "short" } : { dateStyle: "medium" };
     return d.toLocaleString(lang, opts);
+  }
+
+  _promptPreview(entityId) {
+    const show = h("button", { class: "ai" }, "Check what is sent to the AI");
+    show.addEventListener("click", async () => {
+      show.setAttribute("disabled", "");
+      try {
+        const { response: r } = await this._hass.callWS({
+          type: "call_service", domain: "nhs_records", service: "preview_ai_prompt",
+          service_data: { entity_id: entityId }, return_response: true });
+        show.replaceWith(h("div", {},
+          h("h3", {}, "Worth checking"), this._list(r.issues.map((x) => h("li", {}, x)), "No problems found."),
+          h("div", { class: "updated" }, `Uses ${r.record_characters} of ${r.record_limit} characters, set by the AI's context window (${r.context_tokens} tokens).`),
+          h("details", {}, h("summary", {}, "The full text sent to the AI"), h("pre", {}, r.prompt))));
+      } catch (err) {
+        show.replaceWith(h("p", {}, `Could not show it: ${err.message || err}`));
+      }
+    });
+    return show;
+  }
+
+  _age(value) {
+    const days = Math.floor((Date.now() - new Date(value)) / 86400000);
+    return days >= 2 ? ` (${days} days ago)` : "";
   }
 
   _list(rows, empty) {
@@ -108,13 +132,16 @@ class NhsRecordsPanel extends HTMLElement {
       case "ai_review": {
         if (!a.enabled) return h("p", { class: "empty" }, "Off. Choose an AI helper under Configure on the integration to turn this on.");
         const press = h("button", { class: "ai" }, a.busy ? "Working..." : "Review my record");
-        if (a.busy || !person.button) press.setAttribute("disabled", "");
-        press.addEventListener("click", () => this._hass.callService("button", "press", { entity_id: person.button }));
+        const button = person.kinds.ai_review_button;  // missing while it is unavailable
+        if (a.busy || !button) press.setAttribute("disabled", "");
+        press.addEventListener("click", () => this._hass.callService("button", "press", { entity_id: button.entity_id }));
         return [
           a.text ? h("pre", { class: "review" }, a.text) : h("p", { class: "empty" }, "No review written yet."),
-          a.error ? h("div", { class: "updated" }, a.error) : null,
-          a.written ? h("div", { class: "updated" }, `Written ${this._date(a.written, true)}. AI can make mistakes; it is not medical advice.`) : null,
-          press,
+          a.error ? h("p", {}, h("b", {}, a.text ? "The latest review failed, so this is an earlier one. " : ""), a.error) : null,
+          a.written ? h("div", { class: "updated" }, `Written ${this._date(a.written, true)}${this._age(a.written)}. AI can make mistakes; it is not medical advice.`) : null,
+          (a.sensors_without_a_value || []).length ? h("div", { class: "updated" }, `Left out because they had no value: ${a.sensors_without_a_value.join(", ")}.`) : null,
+          (a.sensors_without_room || []).length ? h("div", { class: "updated" }, `Left out because the AI had no room for them: ${a.sensors_without_room.join(", ")}.`) : null,
+          press, " ", this._promptPreview(state.entity_id),
         ];
       }
       case "actions":
@@ -174,6 +201,16 @@ class NhsRecordsPanel extends HTMLElement {
           const why = d.kind === "pdf" || d.kind === "png" || d.kind === "jpg" || d.kind === "jpeg" ? " (a scan or image: can't be shown as text here)" : "";
           return h("li", {}, title, why);
         }), "No documents.");
+      case "letters":
+        return [
+          a.error ? h("p", {}, h("b", {}, "Could not refresh: "), a.error) : null,
+          a.error && !(a.items || []).length ? null : this._list((a.items || []).map((d) => {
+            const title = [h("b", {}, this._date(d.date)), " ", d.name, d.hospital ? ` (${d.hospital})` : ""];
+            return h("li", {}, d.text ? h("details", {}, h("summary", {}, title, d.ocr ? " (read from a scan)" : ""),
+              d.ocr ? h("div", { class: "updated" }, "Read by AI from a scan, so it may contain mistakes.") : null, h("pre", {}, d.text))
+              : [title, " (can't be shown as text here)"]);
+          }), "No letters."),
+        ];
       default:
         return null;
     }

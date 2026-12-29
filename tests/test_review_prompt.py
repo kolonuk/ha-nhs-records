@@ -114,7 +114,7 @@ def test_instructions_require_a_section_on_sleep_activity_and_weight_trends():
 
 
 def test_a_long_list_of_sensors_is_trimmed_by_whole_lines_never_mid_line():
-    extra = [f"Sensor {i}: today 1234567, yesterday 7654321, 2 days ago 1111111" for i in range(80)]
+    extra = [f"Sensor {i}: today 1234567, yesterday 7654321, 2 days ago 1111111" for i in range(200)]
     p = ai.build_review_prompt(DATA, today="2026-12-18", extra=extra)
     lines = [ln for ln in p.splitlines() if ln.startswith("- Sensor ")]
     assert lines and all(ln.endswith("2 days ago 1111111") for ln in lines)
@@ -125,3 +125,54 @@ def test_the_whole_sensor_list_fits_when_it_is_a_normal_size():
     extra = [f"Sensor {i}: today 48, yesterday 70, 2 days ago 55, 3 days ago 62" for i in range(28)]
     p = ai.build_review_prompt(DATA, today="2026-12-18", extra=extra)
     assert "- Sensor 27: today 48" in p
+
+
+def _days(values, today=_date(2026, 12, 18)):
+    from datetime import timedelta
+    return [(today - timedelta(days=n), v) for n, v in enumerate(values, 1)]
+
+
+def test_a_reading_far_from_the_month_before_is_marked_unusual():
+    history = _days([60.0] * 7 + [58.0, 62.0] * 15)
+    odd = ai.read_series("Resting heart rate", "bpm", "80", history, _date(2026, 12, 18))
+    normal = ai.read_series("Resting heart rate", "bpm", "61", history, _date(2026, 12, 18))
+    assert odd.unusual and "unusually high" in odd.full and "7-day average 60, month before 60" in odd.full
+    assert not normal.unusual and odd.score > normal.score
+
+
+def test_a_running_total_is_judged_on_yesterday_because_today_is_not_over():
+    r = ai.read_series("Steps", "", "300", _days([9000.0] + [8000.0, 9000.0] * 20), _date(2026, 12, 18), running_total=True)
+    assert r.full.startswith("Steps: so far today 300, yesterday 9000") and not r.unusual
+
+
+def test_when_sensors_do_not_fit_the_most_unusual_are_kept_and_the_rest_are_named():
+    readings = [ai.Reading(f"S{i}", f"S{i}: " + "x" * 200, f"S{i}: " + "x" * 60, score=i) for i in range(100)]
+    prompt, left_out = ai.build_review(DATA, "2026-12-18", readings)
+    assert "- S99: " in prompt and "- S0: " not in prompt and "S0" in left_out and "S99" not in left_out
+    assert len(prompt) <= ai.MAX_PROMPT_CHARS
+
+
+def test_a_bigger_context_window_lets_through_more_of_a_letter():
+    d = {**DATA, "documents": [], "letters": {"items": [{"date": "2026-12-01", "name": "Clinical letter", "text": "word " * 700}] * 4},
+         "test_results": [{"date": "2026-01-01", "description": f"T{i}", "detail": "x" * 5000} for i in range(8)]}
+    small, big = (ai.build_review_prompt(d, "2026-12-18", max_chars=ai.prompt_chars(t)) for t in (8192, 32768))
+    assert big.count("word") > small.count("word") > 200
+
+
+def test_prompt_size_follows_the_context_window():
+    assert 6000 <= ai.prompt_chars(8192) <= ai.MAX_PROMPT_CHARS + 100
+    assert ai.prompt_chars(2048) == ai.SMALLEST_PROMPT_CHARS and ai.prompt_chars(1_000_000) == ai.LARGEST_PROMPT_CHARS
+    assert ai.prompt_chars(16384) > ai.prompt_chars(8192)
+
+
+def test_space_a_short_section_does_not_need_goes_to_the_others():
+    assert ai.share([10, 1000, 1000], [1, 1, 1], 310) == [10, 150, 150]
+    assert ai.share([10, 20], [1, 1], 1000) == [10, 20]
+
+
+def test_long_letters_get_shorter_before_a_sensor_is_left_out():
+    readings = [ai.Reading(f"S{i}", f"S{i}: " + "x" * 150, f"S{i}: " + "x" * 95) for i in range(28)]
+    d = {**DATA, "documents": [{"date": "2026-12-01", "name": "Letter", "text": "word " * 1000}] * 6,
+         "test_results": [{"date": "2026-01-01", "description": f"T{i}", "detail": "y" * 1000} for i in range(8)]}
+    prompt, left_out = ai.build_review(d, "2026-12-18", readings)
+    assert left_out == [] and prompt.count("word") > 50 and len(prompt) <= ai.MAX_PROMPT_CHARS

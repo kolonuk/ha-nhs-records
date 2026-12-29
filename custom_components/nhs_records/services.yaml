@@ -9,3 +9,11 @@ mark_message_read:
       required: false
       selector:
         text:
+
+preview_ai_prompt:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          integration: nhs_records

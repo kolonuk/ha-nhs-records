@@ -30,8 +30,9 @@ Myself, I know it's safe, because I wrote it for a particular purpose just for m
   | Documents | Letters and documents, with their text where it can be read |
   | Height, Weight, BMI (GP record) | What your GP practice has recorded, with the history |
   | AI review | The AI helper's review (only if you turn it on) |
+  | DrDoctor, DrDoctor latest | What your hospital sends through DrDoctor, with its text (only if you turn it on) |
 
-Letters and documents are read as text when they're web pages, Word files or RTF. PDFs and scanned images need the AI helper (below); without it they're listed but not shown.
+Letters and documents are read as text when they're web pages, Word files (.doc and .docx), RTF or PDFs that contain text. Scanned PDFs and images need the AI helper (below); without it they're listed but not shown.
 
 Every medicine shows when it was prescribed. Repeat medicines are current; a one-off course counts as current for 30 days and is then listed as finished. Anything prescribed in the last two weeks appears on the to-do list as something to collect (the NHS App doesn't say whether it has been collected).
 
@@ -57,13 +58,59 @@ It refreshes once a day. To change that, open the integration and select Configu
 
 Open the integration, select Configure, and choose an **AI helper**: any AI task you already have in Home Assistant, such as Claude or Ollama. With it on:
 
-- Scanned letters and PDFs are read and turned into text, in the background, once each. A local model can take a few minutes a page.
-- A **Review with AI** button (on the NHS page, and as a button entity) writes a short plain-English review: what's new, what needs attention, and questions to ask your GP. It's a starting point for a conversation, not medical advice, and it can be wrong.
-- You can also pick other sensors (smart watches or rings, smart body scales, smart gym equipment, CPAP machines, glucose monitors, blood pressure & temperature & oxygen sensors, heart monitors, and much more) to include in that review. For each one it sees today's value and the last few days, and is told when a value hasn't changed for days.
+- Scanned letters are read and turned into text, in the background, once each. A local model can take a few minutes a page.
+- A short plain-English **review** of your record is written for you: what's new, what needs attention, and questions to ask your GP. It's a starting point for a conversation, not medical advice, and it can be wrong.
 
-The review has to fit the AI's context window. Local Ollama defaults to 8192 tokens, and a thinking model uses much or that before it answers, so the review is kept short and the prompt trimmed.
+Choose when it's written under **Write an AI review**:
+
+| Choice | When |
+| --- | --- |
+| When something has changed (the default) | After a refresh, if your record has changed or a sensor reading is unusual. At least once a week |
+| After every refresh | At most once a day |
+| Only when I press the button | Never by itself |
+
+You can also press **Review with AI** at any time. If the AI can't be reached, an automatic review is tried again every hour, up to six times. After a failure the **AI review** sensor shows *Failed*, and the last good review is kept.
+
+### Add your own data to the review
+
+1. Open the integration and select **Configure**.
+2. Choose an **AI helper**.
+3. Under **Other health sensors for the AI review**, pick sensors from your watch, scales, blood pressure monitor, CPAP machine and so on.
+
+- The AI sees each sensor's name, value and unit, so give sensors clear names.
+- Sensors with long-term statistics also show the last three days, the last week and the month before. Readings that are unusual for you, or haven't changed for days, are pointed out.
+- Only sensors can be picked. For anything else, such as a number helper, make a template sensor first.
+
+### How much fits
+
+An AI can only read so much at once (its *context window*). For Ollama this is read from its settings in Home Assistant, and cloud services are given more. Anything else is treated as small. Space is shared out automatically: a bigger window means longer letters and more detail. If your sensors don't all fit, the most unusual ones are kept.
+
+To give Ollama more room, open its integration, configure the AI task, and raise **Context window size**. This uses more memory, and too much makes it slow.
+
+### Check what is sent
+
+On the NHS page, select **Check what is sent to the AI**. It shows the exact text, how much room is used, and problems such as sensors with no value. Nothing is sent. The same check is available as the `nhs_records.preview_ai_prompt` action, under Developer tools.
 
 Anything the AI is given leaves your control if the AI is a cloud service, so a local one such as Ollama keeps it on your network.
+
+## Optional: third-party services
+
+Some hospitals send letters through other services instead of the NHS App. Open the integration, select **Configure**, and turn on the ones you use under **Third-party services**. They're off unless you turn them on.
+
+### DrDoctor
+
+Shows the letters your hospital sends through [DrDoctor](https://my.drdoctor.co.uk), with their text.
+
+1. Open the DrDoctor link your hospital gave you, sign in once with the **NHS login** button, and check your letters are there. Your NHS login must have full identity checks (proof of ID). If your hospital's DrDoctor page has no NHS login button, this may not work for you.
+2. Turn on **DrDoctor** in the integration's options.
+
+You get two sensors, **DrDoctor** and **DrDoctor latest**, and a **DrDoctor new** event you can use to send a notification. Letters that were already there when you turn it on don't trigger the event.
+
+- If you use an AI helper, it is given the text of these letters.
+- It uses the NHS login you've already set up, so there's nothing else to enter, and it never sends a text message.
+- Each letter is downloaded once. DrDoctor or the hospital may record that it has been opened.
+- It reads DrDoctor's web pages, so it can stop working if they change. The DrDoctor sensor then shows the reason in its `error` attribute, and the rest of your record still updates.
+- This isn't made or approved by DrDoctor.
 
 ## Good to know
 

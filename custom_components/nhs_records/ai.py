@@ -6,17 +6,27 @@ entity is chosen in the integration's options, because it sends health informati
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
+from statistics import stdev
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from . import normalise
 
-# Small models have small context windows (Ollama's default is 8192 tokens) and "thinking" models spend many of
-# those tokens reasoning before they answer, so the prompt is kept short to leave room.
+# How much of the record fits depends on the AI's context window, which it must share with its own answer (and, for
+# "thinking" models, its reasoning). MAX_PROMPT_CHARS is what fits an 8192-token window, Ollama's default.
 MAX_PROMPT_CHARS = 6500
+SMALLEST_PROMPT_CHARS = 2500
+LARGEST_PROMPT_CHARS = 30000  # more than this makes a review slow or costly without making it better
+DEFAULT_CONTEXT_TOKENS = 8192
+CLOUD_CONTEXT_TOKENS = 100_000
+_CLOUD_PLATFORMS = {"anthropic", "openai_conversation", "google_generative_ai_conversation", "cloud"}
+MIN_CLIP = 250
+UNUSUAL_SPREADS = 2.0  # this many standard deviations from the month before counts as unusual
 _NO_LABEL = {"fulfilled", "booked", ""}
 OCR_INSTRUCTIONS = "Transcribe all the text in this image exactly as written. Output only the text, nothing else."
 INSTRUCTIONS = (
@@ -24,7 +34,7 @@ INSTRUCTIONS = (
     "plain-English review with these headings: Recent information (what is new in the NHS record); Sleep, "
     "activity and weight (use OTHER HEALTH DATA FROM HOME ASSISTANT: what the last few days of sleep, resting "
     "heart rate, stress, steps, CPAP and weight show, anything unusual or improving, and say plainly if a value "
-    "has not changed for days or data is missing); Attention and action (things that need doing); Questions for "
+    "has not changed for days or data is missing, and mention anything marked unusually high or low); Attention and action (things that need doing); Questions for "
     "your GP (two or three). Do not diagnose. Do not invent results or facts that are not given. If something is "
     "unclear, say so. A medicine's issue date is when it was prescribed, not when it was collected or taken. "
     "Treat one-off courses as finished unless they are listed as recent, and say you are unsure whether a recent "
@@ -33,97 +43,239 @@ INSTRUCTIONS = (
 )
 
 
+def context_tokens(hass: HomeAssistant, entity_id: str) -> int:
+    """The AI's context window: read from the Ollama settings, large for cloud services, otherwise assumed small."""
+    entity = er.async_get(hass).async_get(entity_id)
+    entry = hass.config_entries.async_get_entry(entity.config_entry_id) if entity and entity.config_entry_id else None
+    if entity is None or entry is None:
+        return DEFAULT_CONTEXT_TOKENS
+    if entity.platform in _CLOUD_PLATFORMS:
+        return CLOUD_CONTEXT_TOKENS
+    subentry = entry.subentries.get(entity.config_subentry_id or "")
+    settings = {**entry.options, **(subentry.data if subentry else {})}
+    try:
+        return int(settings.get("num_ctx") or DEFAULT_CONTEXT_TOKENS)
+    except (TypeError, ValueError):
+        return DEFAULT_CONTEXT_TOKENS
+
+
+def prompt_chars(tokens: int) -> int:
+    """How long the record may be for a context window of this size, leaving room to think and answer."""
+    room = tokens - max(5400, int(tokens * 0.4))
+    return max(SMALLEST_PROMPT_CHARS, min(LARGEST_PROMPT_CHARS, int(room * 2.33)))
+
+
 def _clip(text: str | None, limit: int) -> str:
     text = (text or "").strip()
     return text if len(text) <= limit else text[:limit] + "..."
 
 
-def _section(title: str, lines: list[str], budget: int) -> list[str]:
-    """A titled block, trimmed by whole lines so a long record cannot crowd out the rest or cut a line in half."""
-    kept, size = [], 0
-    for line in lines:
-        if size + len(line) + 1 > budget:
-            kept.append("...")
+def share(needs: list[int], weights: list[int], total: int) -> list[int]:
+    """Split `total` between sections by weight. What a short section does not need goes to the longer ones."""
+    given = [0] * len(needs)
+    open_ = [i for i, n in enumerate(needs) if n > 0]
+    while open_ and total > 0:
+        weight = sum(weights[i] for i in open_)
+        full = [i for i in open_ if needs[i] <= total * weights[i] // weight]
+        if not full:
+            for i in open_:
+                given[i] = total * weights[i] // weight
             break
-        kept.append(line)
-        size += len(line) + 1
-    return ["", title, "\n".join(kept)]
+        for i in full:
+            given[i] = needs[i]
+        total -= sum(needs[i] for i in full)
+        open_ = [i for i in open_ if i not in full]
+    return given
+
+
+@dataclass(frozen=True)
+class Reading:
+    """One Home Assistant sensor, in a full and a short form. `score` is how far it is from its usual value."""
+
+    name: str
+    full: str
+    short: str
+    score: float = 0.0
+    unusual: bool = False
+    problem: str | None = None  # why the AI learns little from it
+
+
+@dataclass
+class _Section:
+    title: str
+    weight: int
+    lines: list[str] = field(default_factory=list)
+    texts: list[tuple[str, str]] = field(default_factory=list)  # (heading, long text), newest first
+    readings: list[Reading] = field(default_factory=list)
+
+    def need(self) -> int:
+        return (sum(len(x) + 1 for x in self.lines) + sum(len(h) + len(b) + 4 for h, b in self.texts)
+                + sum(len(r.full) + 3 for r in self.readings))
+
+    def fit(self, budget: int) -> tuple[list[str], list[str]]:
+        """The lines that fit, always whole ones, and the names of the sensors that were left out."""
+        if self.readings:
+            return self._fit_readings(budget)
+        if self.texts:
+            texts = self.texts[:max(1, budget // MIN_CLIP)]
+            sizes = share([len(h) + len(b) + 4 for h, b in texts], [1] * len(texts), budget)
+            return [h + _clip(b, max(0, n - len(h) - 4)) for (h, b), n in zip(texts, sizes, strict=True)], []
+        kept, size = [], 0
+        for line in self.lines:
+            if size + len(line) + 1 > budget:
+                kept.append("...")
+                break
+            kept.append(line)
+            size += len(line) + 1
+        return kept, []
+
+    def _fit_readings(self, budget: int) -> tuple[list[str], list[str]]:
+        """Least unusual first, sensors are shortened and then left out until the rest fit."""
+        shown = {r: r.full for r in self.readings}
+        size = self.need()
+        by_interest = sorted(self.readings, key=lambda r: r.score)
+        for r in by_interest:
+            if size <= budget:
+                break
+            size -= len(r.full) - len(r.short)
+            shown[r] = r.short
+        left_out = []
+        target = budget if size <= budget else budget - 4  # room for the "..." that says some are missing
+        for r in by_interest:
+            if size <= target:
+                break
+            size -= len(shown.pop(r)) + 3
+            left_out.append(r.name)
+        return [f"- {text}" for text in shown.values()] + (["..."] if left_out else []), left_out
 
 
 def _fmt(value: float) -> str:
     return f"{round(value, 1):g}"
 
 
-def describe_series(name: str, unit: str, current: str, daily: list[tuple[date, float]], today: date) -> str:
-    """One line for a sensor: today's value, the last few days, and a warning if it has stopped changing."""
+def _mean(values: list[float]) -> float:
+    return sum(values) / len(values)
+
+
+def read_series(name: str, unit: str, current: str, daily: list[tuple[date, float]], today: date,
+                running_total: bool = False) -> Reading:
+    """Describe a sensor: today, the last few days, the last week against the month before, and whether that is
+    unusual or has stopped changing. A running total (steps) is judged on yesterday, because today is not over."""
     suffix = f" {unit}" if unit else ""
+    now_label = "so far today" if running_total else "today"
     if not daily:
-        return f"{name}: {current}{suffix}"
+        return Reading(name, f"{name}: {current}{suffix}", f"{name}: {current}{suffix}", problem="no daily history, only its current value")
     by_day = dict(daily)
+    ago = lambda n: by_day.get(today - timedelta(days=n))  # noqa: E731
+    first = f"{now_label} {current}{suffix}"
     labels = {1: "yesterday", 2: "2 days ago", 3: "3 days ago"}
-    parts = [f"today {current}{suffix}"]
-    parts += [f"{labels[n]} {_fmt(by_day[today - timedelta(days=n)])}{suffix}" for n in (1, 2, 3) if today - timedelta(days=n) in by_day]
-    line = f"{name}: " + ", ".join(parts)
+    recent = [f"{label} {_fmt(ago(n))}{suffix}" for n, label in labels.items() if ago(n) is not None]
+    week = [v for n in range(1, 8) if (v := ago(n)) is not None]
+    before = [v for n in range(8, 38) if (v := ago(n)) is not None]
+    trend = [f"7-day average {_fmt(_mean(week))}, month before {_fmt(_mean(before))}"] if len(week) >= 4 and len(before) >= 10 else []
     try:
-        now = float(current)
+        latest = ago(1) if running_total else float(current)
     except ValueError:
-        return line
-    same = 1
-    while (day := today - timedelta(days=same)) in by_day and abs(by_day[day] - now) < 0.05:
-        same += 1
-    if same >= 5:
-        line += f" - unchanged for {same} days, so there may be no new reading"
-    return line
+        latest = None
+    note, score, unusual, problem = "", 0.0, False, None
+    if latest is not None and not running_total:
+        same = 1
+        while (value := ago(same)) is not None and abs(value - latest) < 0.05:
+            same += 1
+        if same >= 5:
+            note = f" - unchanged for {same} days, so there may be no new reading"
+            problem = f"unchanged for {same} days"
+    if latest is not None and trend and not note:
+        spread = stdev(before)
+        score = abs(latest - _mean(before)) / spread if spread > 0 else 0.0
+        if score >= UNUSUAL_SPREADS:
+            unusual = True
+            note = f" - unusually {'high' if latest > _mean(before) else 'low'} compared with the month before"
+    return Reading(name, f"{name}: " + ", ".join([first, *recent, *trend]) + note,
+                   f"{name}: " + ", ".join([first, *(trend or recent[:1])]) + note, score, unusual, problem)
 
 
-def build_review_prompt(data: dict[str, Any], today: str, extra: list[tuple[str, str, str] | str] | None = None) -> str:
-    """The record as plain text for the AI to review. Short facts come first and long text (results, messages,
-    letters) last, each with its own budget, so the overall cap can never cut off the short facts."""
-    out = [f"Today is {today}."]
+def describe_series(name: str, unit: str, current: str, daily: list[tuple[date, float]], today: date) -> str:
+    return read_series(name, unit, current, daily, today).full
+
+
+def _as_reading(e: Reading | tuple[str, str, str] | str) -> Reading:
+    if isinstance(e, Reading):
+        return e
+    text = e if isinstance(e, str) else f"{e[0]}: {e[1]} {e[2]}".rstrip()
+    return Reading(text.split(":", 1)[0], text, text)
+
+
+def _day(value: str | None) -> str:
+    return (value or "")[:10]
+
+
+def build_review(data: dict[str, Any], today: str, extra: list[Any] | None = None,
+                 max_chars: int = MAX_PROMPT_CHARS) -> tuple[str, list[str]]:
+    """The record as plain text for the AI, and the names of any sensors there was no room for.
+
+    Space is shared between the sections by weight and unused space moves to the longer ones, so a long letter or
+    list can never push out the short facts, and a bigger context window is used for longer letters and results."""
     m = data.get("measurements") or {}
     latest = {k: (m.get(k) or [None])[0] for k in ("height_m", "weight_kg", "bmi")}
     bp = (m.get("bp") or [])[:3]
-    if any(latest.values()) or bp:
-        lines = [f"- {label} {latest[key]['value']} {unit}".rstrip() + f" ({(latest[key]['date'] or '')[:10]})"
-                 for label, key, unit in (("Height", "height_m", "m"), ("Weight", "weight_kg", "kg"), ("BMI", "bmi", ""))
-                 if latest[key]]
-        if bp:
-            lines.append("- Blood pressure " + ", ".join(f"{b['systolic']}/{b['diastolic']} ({(b['date'] or '')[:10]})" for b in bp) + " mmHg")
-        out += _section("MEASUREMENTS RECORDED BY THE GP:", lines, 420)
-    if extra:
-        out += _section("OTHER HEALTH DATA FROM HOME ASSISTANT (watch, scales, sleep machine; the last few days):",
-                        [f"- {e}" if isinstance(e, str) else f"- {e[0]}: {e[1]} {e[2]}".rstrip() for e in extra], 3200)
+    measured = [f"- {label} {latest[key]['value']} {unit}".rstrip() + f" ({_day(latest[key]['date'])})"
+                for label, key, unit in (("Height", "height_m", "m"), ("Weight", "weight_kg", "kg"), ("BMI", "bmi", ""))
+                if latest[key]]
+    if bp:
+        measured.append("- Blood pressure " + ", ".join(f"{b['systolic']}/{b['diastolic']} ({_day(b['date'])})" for b in bp) + " mmHg")
     meds = data.get("medications", {"current": [], "acute": [], "past": []})
     day = date.fromisoformat(today)
-    line = lambda m: f"- {m['name']} (issued {(m.get('date') or '')[:10]})"  # noqa: E731
-    out += _section("REPEAT MEDICINES (long-term; the date is when last prescribed):", [line(m) for m in meds["current"]], 600)
-    out += _section("RECENT ONE-OFF COURSES (prescribed in the last 30 days; may not have been collected yet):",
-                    [line(m) for m in normalise.current_medicines({**meds, "current": []}, day)], 400)
-    out += _section("OLDER ONE-OFF COURSES (finished; do not treat as current):",
-                    [line(m) for m in normalise.past_medicines(meds, day)], 300)
-    out += _section("REPEAT PRESCRIPTIONS:", [f"- {c['name']} (status {c.get('status')}, last issued {c.get('last_issued')})"
-                                               for c in data.get("courses", [])], 300)
+    line = lambda m: f"- {m['name']} (issued {_day(m.get('date'))})"  # noqa: E731
     appts = data.get("appointments", {"upcoming": [], "past": []})
     label = lambda a: f" ({a['status']})" if (a.get("status") or "").lower() not in _NO_LABEL else ""  # noqa: E731
-    out += _section("UPCOMING APPOINTMENTS:", [f"- {a['start']} {a['title']}{label(a)}" for a in appts["upcoming"]], 300)
-    out += _section("RECENT APPOINTMENTS:", [f"- {a['start']} {a['title']}{label(a)}" for a in appts["past"][:5]], 450)
-    out += _section("THINGS THAT NEED DOING:", [f"- {a['summary']}" for a in data.get("actions", [])], 500)
     notable = [v for v in data.get("test_values", []) if v.get("flag") or "A1c" in v["name"]][:10]
-    out += _section("NOTABLE TEST VALUES (out of range or HbA1c; earlier values in brackets):",
-                    [f"- {v['name']}: {v['value']:g} {v.get('unit') or ''}".rstrip()
-                     + (f" [{v['range']}]" if v.get("range") else "") + (f" {v['flag'].upper()}" if v.get("flag") else "")
-                     + (" (earlier " + ", ".join(f"{p['value']:g}" for p in v["previous"][:3]) + ")" if v.get("previous") else "")
-                     for v in notable], 900)
-    out += _section("TEST RESULTS (newest first):",
-                    [f"- {(r.get('date') or '')[:10]} {r.get('description')}: {_clip(r.get('detail'), 200)}"
-                     for r in data.get("test_results", [])[:8]], 1500)
-    out += _section("MESSAGES (newest first):",
-                    [f"- {(x.get('date') or '')[:10]} from {x.get('sender')} ({'read' if x.get('read') else 'unread'}): "
-                     f"{_clip(x.get('body'), 200)}" for x in data.get("messages", [])[:2]], 450)
-    out += _section("LETTERS AND DOCUMENTS (newest first):",
-                    [f"- {(d.get('date') or '')[:10]} {d['name']}: {_clip(d['text'], 250)}"
-                     for d in [d for d in data.get("documents", []) if d.get("text")][:2]], 500)
-    return "\n".join(out)[:MAX_PROMPT_CHARS]
+    letters = sorted([d for d in data.get("documents", []) + ((data.get("letters") or {}).get("items") or []) if d.get("text")],
+                     key=lambda d: d.get("date") or "", reverse=True)
+    sections = [
+        _Section("MEASUREMENTS RECORDED BY THE GP:", 4, measured),
+        _Section("OTHER HEALTH DATA FROM HOME ASSISTANT (watch, scales, sleep machine; the last few days):", 26,
+                 readings=[_as_reading(e) for e in extra or []]),
+        _Section("REPEAT MEDICINES (long-term; the date is when last prescribed):", 6, [line(x) for x in meds["current"]]),
+        _Section("RECENT ONE-OFF COURSES (prescribed in the last 30 days; may not have been collected yet):", 4,
+                 [line(x) for x in normalise.current_medicines({**meds, "current": []}, day)]),
+        _Section("OLDER ONE-OFF COURSES (finished; do not treat as current):", 3, [line(x) for x in normalise.past_medicines(meds, day)]),
+        _Section("REPEAT PRESCRIPTIONS:", 3, [f"- {c['name']} (status {c.get('status')}, last issued {c.get('last_issued')})"
+                                               for c in data.get("courses", [])]),
+        _Section("UPCOMING APPOINTMENTS:", 4, [f"- {a['start']} {a['title']}{label(a)}" for a in appts["upcoming"]]),
+        _Section("RECENT APPOINTMENTS:", 4, [f"- {a['start']} {a['title']}{label(a)}" for a in appts["past"][:5]]),
+        _Section("THINGS THAT NEED DOING:", 5, [f"- {a['summary']}" for a in data.get("actions", [])]),
+        _Section("NOTABLE TEST VALUES (out of range or HbA1c; earlier values in brackets):", 8,
+                 [f"- {v['name']}: {v['value']:g} {v.get('unit') or ''}".rstrip()
+                  + (f" [{v['range']}]" if v.get("range") else "") + (f" {v['flag'].upper()}" if v.get("flag") else "")
+                  + (" (earlier " + ", ".join(f"{p['value']:g}" for p in v["previous"][:3]) + ")" if v.get("previous") else "")
+                  for v in notable]),
+        _Section("TEST RESULTS (newest first):", 10,
+                 texts=[(f"- {_day(r.get('date'))} {r.get('description')}: ", _clip(r.get("detail"), 1000)) for r in data.get("test_results", [])[:8]]),
+        _Section("MESSAGES (newest first):", 5,
+                 texts=[(f"- {_day(x.get('date'))} from {x.get('sender')} ({'read' if x.get('read') else 'unread'}): ", _clip(x.get("body"), 1000))
+                        for x in data.get("messages", [])[:3]]),
+        _Section("LETTERS AND DOCUMENTS (newest first):", 18,
+                 texts=[(f"- {_day(d.get('date'))} {d['name']}: ", _clip(d["text"], 4000)) for d in letters[:6]]),
+    ]
+    sections = [s for s in sections if s.need()]
+    out = [f"Today is {today}."]
+    room = max_chars - len(out[0]) - sum(len(s.title) + 7 for s in sections)
+    left_out: list[str] = []
+    # The chosen sensors come first, at least in their short form: leaving one out loses it completely, while a
+    # letter only gets shorter.
+    first = [min(sum(len(r.short) + 3 for r in s.readings), room * 6 // 10) for s in sections]
+    rest = share([s.need() - f for s, f in zip(sections, first, strict=True)], [s.weight for s in sections], room - sum(first))
+    for s, reserved, more in zip(sections, first, rest, strict=True):
+        lines, missed = s.fit(reserved + more)
+        out += ["", s.title, *lines]
+        left_out += missed
+    return "\n".join(out)[:max_chars], left_out
+
+
+def build_review_prompt(data: dict[str, Any], today: str, extra: list[Any] | None = None,
+                        max_chars: int = MAX_PROMPT_CHARS) -> str:
+    return build_review(data, today, extra, max_chars)[0]
 
 
 async def generate_text(hass: HomeAssistant, entity_id: str, task_name: str, instructions: str,

@@ -99,6 +99,10 @@ class NhsClient:
         self._signin_sid = ""
         self._verifier = ""
 
+    @property
+    def http(self) -> aiohttp.ClientSession:
+        return self._http
+
     async def close(self) -> None:
         await self._http.close()
 
@@ -128,11 +132,11 @@ class NhsClient:
         async with self._http.post(f"{self._e.login_api}{path}", json=body, headers=self._login_headers(),
                                    timeout=TIMEOUT) as resp:
             await resp.read()
-            self._check_rate_limit(resp)
+            self.check_rate_limit(resp)
             return resp
 
     @staticmethod
-    def _check_rate_limit(resp: aiohttp.ClientResponse) -> None:
+    def check_rate_limit(resp: aiohttp.ClientResponse) -> None:
         if resp.status == 429:
             raise NhsRateLimited("NHS login is limiting requests; wait about 15 minutes")
 
@@ -150,6 +154,29 @@ class NhsClient:
                     return json.loads(urllib.parse.unquote(raw))["session_id"]
         raise NhsError("NHS login did not start a session")
 
+    async def sign_in(self, journey_cookies: list[str], email: str, password: str,
+                      device_cookie: str | None) -> dict[str, Any]:
+        """Send the email and password for the login journey those cookies belong to. Returns the NHS's answer."""
+        if device_cookie:
+            self._set_device_cookie(device_cookie)
+        self._login_sid = self._session_id_from(journey_cookies)
+        async with self._http.post(f"{self._e.login_api}/login/user-sign-in", headers=self._login_headers(),
+                                   json={"email": email, "password": password, "rmd_token": None},
+                                   timeout=TIMEOUT) as resp:
+            self.check_rate_limit(resp)
+            if resp.status == 401:
+                text = await resp.text()
+                # NHS answers a wrong password with {"error": "Incorrect username or password."}. Any other
+                # 401 (for example {"message": "Unauthorized"}) means the sign-in itself was rejected, which
+                # must not be reported to the user as a wrong password.
+                if "Incorrect username or password" in text:
+                    raise NhsBadCredentials("email or password not accepted")
+                raise NhsError(f"NHS login rejected the sign-in request (HTTP 401): {text[:120]}")
+            resp.raise_for_status()
+            body = await resp.json()
+        self._signin_sid = body.get("session_id", self._login_sid)
+        return body
+
     async def begin(self, email: str, password: str, device_cookie: str | None, *, send_code: bool = True) -> str:
         """Sign in. Returns "ok" (trusted device) or "needs_code" (text message sent).
 
@@ -164,23 +191,8 @@ class NhsClient:
         async with self._http.get(f"{self._e.auth}/authorize", params=params, allow_redirects=False,
                                   headers={"user-agent": USER_AGENT}, timeout=TIMEOUT) as resp:
             await resp.read()
-            self._login_sid = self._session_id_from(resp.headers.getall("Set-Cookie", []))
-
-        async with self._http.post(f"{self._e.login_api}/login/user-sign-in", headers=self._login_headers(),
-                                   json={"email": email, "password": password, "rmd_token": None},
-                                   timeout=TIMEOUT) as resp:
-            self._check_rate_limit(resp)
-            if resp.status == 401:
-                text = await resp.text()
-                # NHS answers a wrong password with {"error": "Incorrect username or password."}. Any other
-                # 401 (for example {"message": "Unauthorized"}) means the sign-in itself was rejected, which
-                # must not be reported to the user as a wrong password.
-                if "Incorrect username or password" in text:
-                    raise NhsBadCredentials("email or password not accepted")
-                raise NhsError(f"NHS login rejected the sign-in request (HTTP 401): {text[:120]}")
-            resp.raise_for_status()
-            body = await resp.json()
-        self._signin_sid = body.get("session_id", self._login_sid)
+            cookies = resp.headers.getall("Set-Cookie", [])
+        body = await self.sign_in(cookies, email, password, None)
         state = body.get("authentication_state")
         if state == "AUTHENTICATED":
             code = await self._follow_for_code(body["redirect_uri"])
@@ -199,7 +211,7 @@ class NhsClient:
         """Finish a login with the text message code and trust this device."""
         async with self._http.post(f"{self._e.login_api}/login/otp", headers=self._login_headers(), timeout=TIMEOUT,
                                    json={"client_id": CLIENT_ID, "session_id": self._signin_sid, "otp_code": code}) as resp:
-            self._check_rate_limit(resp)
+            self.check_rate_limit(resp)
             if resp.status in (400, 401, 403, 422):
                 raise NhsBadCode("code not accepted")
             resp.raise_for_status()
@@ -223,7 +235,7 @@ class NhsClient:
             async with self._http.get(url, allow_redirects=False, headers={"user-agent": USER_AGENT},
                                       timeout=TIMEOUT) as resp:
                 await resp.read()
-                self._check_rate_limit(resp)
+                self.check_rate_limit(resp)
                 if resp.status not in (301, 302, 303):
                     break
                 url = urllib.parse.urljoin(url, resp.headers["Location"])

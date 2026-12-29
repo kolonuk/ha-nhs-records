@@ -354,3 +354,27 @@ def test_values(record: dict[str, Any] | None, history: int = 5) -> list[dict[st
         rows.sort(key=lambda r: r["date"] or "", reverse=True)
         out.append({**rows[0], "previous": [{"date": r["date"], "value": r["value"]} for r in rows[1:history + 1]]})
     return sorted(out, key=lambda v: (v["flag"] is None, v["name"]))
+
+
+def record_parts(data: dict[str, Any]) -> dict[str, list[str] | None]:
+    """What the record holds, as short labels, to tell whether anything has changed since the last AI review.
+    Time passing is not a change, so an appointment moving from upcoming to past makes no difference."""
+    meds, appts = data.get("medications") or {}, data.get("appointments") or {}
+    letters = (data.get("letters") or {}).get("items")
+    label = lambda *values: "|".join(str(v or "") for v in values)  # noqa: E731
+    return {
+        "results": sorted(label(r["id"]) for r in data.get("test_results", [])),
+        "messages": sorted(label(m["id"]) for m in data.get("messages", [])),
+        "documents": sorted(label(d["id"], bool(d.get("text"))) for d in data.get("documents", [])),
+        "letters": None if letters is None else sorted(label(d["id"], bool(d.get("text"))) for d in letters),
+        "medicines": sorted(label(m["name"], m.get("date")) for kind in meds.values() for m in kind),
+        "prescriptions": sorted(label(c.get("name"), c.get("status"), c.get("last_issued")) for c in data.get("courses", [])),
+        "appointments": sorted({label(a["start"], a["title"], (a.get("status") or "").lower() == "cancelled")
+                                for kind in appts.values() for a in kind}),
+        "measurements": sorted(label(k, m["date"]) for k, rows in (data.get("measurements") or {}).items() for m in rows),
+    }
+
+
+def parts_changed(old: dict[str, Any] | None, new: dict[str, Any]) -> bool:
+    """A part that could not be read this time (None) says nothing about whether it changed."""
+    return old is None or any(old.get(k) != v for k, v in new.items() if v is not None)

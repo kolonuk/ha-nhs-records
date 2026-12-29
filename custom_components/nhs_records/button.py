@@ -1,6 +1,8 @@
 """A button to ask the chosen AI for a plain-English review of the record."""
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.components.button import ButtonEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -21,6 +23,7 @@ class NhsAiReviewButton(NhsEntity, ButtonEntity):
 
     def __init__(self, coordinator: NhsCoordinator, entry: NhsConfigEntry) -> None:
         super().__init__(coordinator, entry, "ai_review_button")
+        self._attr_extra_state_attributes: dict[str, Any] = {"kind": "ai_review_button"}  # how the page finds it
 
     @property
     def available(self) -> bool:

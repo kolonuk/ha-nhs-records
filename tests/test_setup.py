@@ -9,7 +9,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.nhs_records import ai
-from custom_components.nhs_records.const import CONF_AI_ENTITY, DOMAIN
+from custom_components.nhs_records.const import CONF_AI_ENTITY, CONF_AI_SCHEDULE, DOMAIN, SCHEDULE_OFF
 
 from tests.standin import StandInClient
 
@@ -87,7 +87,7 @@ async def test_a_background_refresh_never_texts_a_code_and_asks_to_reauthenticat
 
 async def test_unloading_cancels_a_review_that_is_still_running(hass):
     client = StandInClient()
-    entry = MockConfigEntry(domain=DOMAIN, data=DATA, options={CONF_AI_ENTITY: "ai_task.helper"},
+    entry = MockConfigEntry(domain=DOMAIN, data=DATA, options={CONF_AI_ENTITY: "ai_task.helper", CONF_AI_SCHEDULE: SCHEDULE_OFF},
                             unique_id="person.sam", title="Sam")
     never = asyncio.Event()
 

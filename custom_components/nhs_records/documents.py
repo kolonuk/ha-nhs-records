@@ -1,16 +1,23 @@
-"""Turn the files the NHS App serves (letters, reports) into plain text, using only the standard library.
+"""The one place every document is read, whichever service it came from: see `read`.
 
-Supported: HTML, RTF, Word .doc and plain text. PDFs and images can't be read without OCR software, so
-they give None. The NHS's own file-type label is not reliable, so files are identified by their first bytes.
+Supported: HTML, RTF, Word (.doc and .docx), plain text and PDFs that contain text. Scanned PDFs and images can't be read
+without OCR software, so they give None. The NHS's own file-type label is not reliable, so files are identified by their first bytes.
 """
 from __future__ import annotations
 
+import io
+import logging
 import re
 import struct
+import threading
+import zipfile
 import zlib
+from dataclasses import dataclass, field
+from xml.etree import ElementTree
 
 from .normalise import html_to_text
 
+_LOGGER = logging.getLogger(__name__)
 _OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
 
@@ -18,6 +25,8 @@ def sniff(data: bytes) -> str:
     head = data[:16]
     if head.startswith(_OLE_MAGIC):
         return "doc"
+    if head.startswith(b"PK\x03\x04"):
+        return "docx" if _docx_xml(data) else "zip"
     if head.startswith(b"%PDF"):
         return "pdf"
     if head.startswith(b"{\\rtf"):
@@ -252,52 +261,100 @@ def doc_to_text(data: bytes) -> str | None:
         return None
 
 
-# ---- PDF page images (scanned PDFs are just pictures of pages)
+# ---- Word .docx (a zip file holding XML)
 
-MAX_PDF_PAGES = 3
-_MAX_BITMAP_BYTES = 40_000_000
+_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_FALLBACK = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"  # a second copy of a text box
+_MAX_DOCX_XML = 20_000_000
 
 
-def _png(width: int, height: int, channels: int, raw: bytes) -> bytes:
+def _docx_xml(data: bytes) -> bytes | None:
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            if z.getinfo("word/document.xml").file_size > _MAX_DOCX_XML:
+                return None
+            return z.read("word/document.xml")
+    except (zipfile.BadZipFile, KeyError, RuntimeError, NotImplementedError, OSError, zlib.error):
+        return None
+
+
+def docx_to_text(data: bytes) -> str | None:
+    xml = _docx_xml(data)
+    if not xml or b"<!DOCTYPE" in xml or b"<!ENTITY" in xml:  # Word never writes these; they can be an attack
+        return None
+    try:
+        root = ElementTree.fromstring(xml)
+    except ElementTree.ParseError:
+        return None
+    out: list[str] = []
+
+    def walk(node: ElementTree.Element) -> None:
+        for child in node:
+            if child.tag == f"{_W}t":
+                out.append(child.text or "")
+            elif child.tag == f"{_W}tab":
+                out.append(" ")
+            elif child.tag in (f"{_W}br", f"{_W}cr"):
+                out.append("\n")
+            elif child.tag not in (_FALLBACK, f"{_W}pPr", f"{_W}rPr"):
+                walk(child)
+                if child.tag in (f"{_W}p", f"{_W}tr"):
+                    out.append("\n")
+
+    walk(root)
+    return _tidy("".join(out)) or None
+
+
+# ---- PDF, read with PDFium (the library Chrome uses)
+
+MAX_PDF_PAGES = 8
+MIN_TEXT_PER_PAGE = 200  # on average; less is a stamp or a cover note on pages that hold no readable text
+_RENDER_SCALE = 150 / 72  # 150 dots per inch
+_MAX_PAGE_PIXELS = 12_000_000
+_PDFIUM = threading.Lock()  # PDFium must not be used from two threads at once
+
+
+def _png(width: int, height: int, rows: list[bytes]) -> bytes:
+    """An 8-bit grey PNG."""
     def chunk(kind: bytes, body: bytes) -> bytes:
         return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
 
-    row = width * channels
-    scan = b"".join(b"\x00" + raw[y * row:(y + 1) * row] for y in range(height))  # filter type 0 per row
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2 if channels == 3 else 0, 0, 0, 0))
+    scan = b"".join(b"\x00" + row for row in rows)  # filter type 0 per row
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(scan, 6)) + chunk(b"IEND", b""))
 
 
+def pdf_to_text(data: bytes) -> str | None:
+    """The text inside a PDF, or None if its pages are pictures, or letters drawn as shapes."""
+    import pypdfium2
+
+    try:
+        with _PDFIUM, pypdfium2.PdfDocument(data) as pdf:
+            pages = [page.get_textpage().get_text_bounded() for page in pdf]
+    except Exception:  # noqa: BLE001 - a damaged PDF can fail in many ways inside the library
+        _LOGGER.debug("could not read the text of a PDF")
+        return None
+    text = _tidy("\n\n".join(pages).replace("\r", ""))
+    return text if pages and len(text) >= MIN_TEXT_PER_PAGE * len(pages) else None
+
+
 def pdf_page_images(data: bytes) -> list[tuple[bytes, str]]:
-    """Pictures (bytes, mime type) found in a PDF: JPEGs as they are, plain RGB or grey bitmaps as PNG."""
+    """A picture (bytes, mime type) of each page, for an AI to read."""
+    import pypdfium2
+
     out: list[tuple[bytes, str]] = []
-    for m in re.finditer(rb"\d+ 0 obj\s*<<((?:(?!>>\s*stream)[\s\S])*?)>>\s*stream\r?\n", data):
-        header = m.group(1)
-        if not re.search(rb"/Subtype\s*/Image", header):
-            continue
-        end = data.find(b"endstream", m.end())
-        if end < 0:
-            continue
-        raw = data[m.end():end]
-        raw = raw[:-2] if raw.endswith(b"\r\n") else raw[:-1] if raw.endswith(b"\n") else raw
-        if b"/DCTDecode" in header:
-            out.append((raw, "image/jpeg"))
-        elif b"/FlateDecode" in header and b"/Predictor" not in header and b"/BitsPerComponent 8" in header:
-            w, h = re.search(rb"/Width\s+(\d+)", header), re.search(rb"/Height\s+(\d+)", header)
-            channels = 3 if b"/DeviceRGB" in header else 1 if b"/DeviceGray" in header else 0
-            if not (w and h and channels):
-                continue
-            width, height = int(w.group(1)), int(h.group(1))
-            if width * height * channels > _MAX_BITMAP_BYTES:
-                continue
-            try:
-                pixels = zlib.decompress(raw)
-            except zlib.error:
-                continue
-            if len(pixels) == width * height * channels:
-                out.append((_png(width, height, channels, pixels), "image/png"))
-        if len(out) >= MAX_PDF_PAGES:
-            break
+    try:
+        with _PDFIUM, pypdfium2.PdfDocument(data) as pdf:
+            for page in list(pdf)[:MAX_PDF_PAGES]:
+                width, height = page.get_size()
+                scale = min(_RENDER_SCALE, (_MAX_PAGE_PIXELS / max(1.0, width * height)) ** 0.5)
+                bitmap = page.render(scale=scale, grayscale=True)
+                raw = bytes(bitmap.buffer)
+                rows = [raw[y * bitmap.stride:y * bitmap.stride + bitmap.width] for y in range(bitmap.height)]
+                if min(map(min, rows)) < 128:  # skip blank pages
+                    out.append((_png(bitmap.width, bitmap.height, rows), "image/png"))
+    except Exception:  # noqa: BLE001 - as above
+        _LOGGER.debug("could not draw the pages of a PDF")
     return out
 
 
@@ -309,6 +366,32 @@ def extract_text(data: bytes) -> str | None:
         return rtf_to_text(data) or None
     if kind == "doc":
         return doc_to_text(data)
+    if kind == "docx":
+        return docx_to_text(data)
+    if kind == "pdf":
+        return pdf_to_text(data)
     if kind == "txt":
         return _tidy(_decode(data)) or None
     return None
+
+
+@dataclass(frozen=True)
+class Content:
+    """What a file holds. `pictures` (bytes, mime type) are given when only an AI can read it."""
+
+    kind: str
+    text: str | None
+    pictures: list[tuple[bytes, str]] = field(default_factory=list)
+
+
+def read(data: bytes, pictures: bool = False) -> Content:
+    """Read any document. Slow for a long PDF, so call it outside the event loop."""
+    kind = sniff(data)
+    text = extract_text(data)
+    if text or not pictures:
+        return Content(kind, text)
+    if kind == "pdf":
+        return Content(kind, None, pdf_page_images(data))
+    if kind in ("png", "jpg"):
+        return Content(kind, None, [(data, "image/png" if kind == "png" else "image/jpeg")])
+    return Content(kind, None)

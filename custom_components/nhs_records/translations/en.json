@@ -49,12 +49,26 @@
         "data": {
           "interval_hours": "Refresh every",
           "ai_entity": "AI helper (optional)",
-          "extra_entities": "Other health sensors for the AI review (optional)"
+          "extra_entities": "Other health sensors for the AI review (optional)",
+          "ai_schedule": "Write an AI review"
         },
         "data_description": {
           "interval_hours": "Number of hours between refreshes, from 1 to 168 (one week).",
           "ai_entity": "An AI task you have set up in Home Assistant, for example Claude or Ollama. It reads scanned letters and writes a plain-English review of the record. Anything sent to it leaves Home Assistant if that AI is a cloud service. Leave empty to keep this off.",
-          "extra_entities": "Sensors from other integrations, such as your watch, scales or sleep machine, to include when the AI writes its review. Only used if an AI helper is chosen above."
+          "extra_entities": "Sensors from other integrations, such as your watch, scales or sleep machine, to include in the review. Any number: if the AI has little room, the most unusual readings are kept. Only used if an AI helper is chosen above.",
+          "ai_schedule": "Reviews are written after a refresh. \"When something has changed\" means a change in the record or an unusual sensor reading, and at least once a week. Only used if an AI helper is chosen above."
+        },
+        "sections": {
+          "third_party": {
+            "name": "Third-party services",
+            "description": "Other services that hold your health information. Each one is off unless you turn it on.",
+            "data": {
+              "drdoctor": "DrDoctor"
+            },
+            "data_description": {
+              "drdoctor": "Fetches what your hospital sends through DrDoctor (my.drdoctor.co.uk), using the same NHS login. Sign in there once yourself with NHS login first. It reads DrDoctor's web pages, so it can stop working if they change. If you use an AI helper, it is given the text of the letters."
+            }
+          }
         }
       }
     }
@@ -72,6 +86,25 @@
           "name": "Message ID",
           "description": "The message to mark. Empty marks all unread messages."
         }
+      }
+    },
+    "preview_ai_prompt": {
+      "name": "Preview the AI prompt",
+      "description": "Shows exactly what the next AI review would send, how much room there is, and anything worth fixing. Nothing is sent to the AI.",
+      "fields": {
+        "entity_id": {
+          "name": "NHS Records entity",
+          "description": "Any entity of the person whose prompt to show."
+        }
+      }
+    }
+  },
+  "selector": {
+    "ai_schedule": {
+      "options": {
+        "changed": "When something has changed",
+        "daily": "After every refresh, at most once a day",
+        "off": "Only when I press the button"
       }
     }
   }
