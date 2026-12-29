@@ -5,7 +5,9 @@
     "ai_task",
     "recorder"
   ],
-  "codeowners": [],
+  "codeowners": [
+    "@kolonuk"
+  ],
   "config_flow": true,
   "dependencies": [
     "frontend",

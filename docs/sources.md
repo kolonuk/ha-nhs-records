@@ -107,4 +107,4 @@ The best sources to add use NHS login, and hold something the NHS App doesn't.
 
 ## Help with a source
 
-If you have data in something listed under "To add" or "Needs testing", or an account with a possible future source, please [open an issue](https://github.com/kolonuk/ha-nhs-records/issues). [docs/development.md](docs/development.md) explains how sources are built.
+If you have data in something listed under "To add" or "Needs testing", or an account with a possible future source, please [open an issue](https://github.com/kolonuk/ha-nhs-records/issues). [development.md](development.md) explains how sources are built.
