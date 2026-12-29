@@ -382,6 +382,12 @@ def test_values(record: dict[str, Any] | None, history: int = 5) -> list[dict[st
     return sorted(out, key=lambda v: (v["flag"] is None, v["name"]))
 
 
+def earliest_entry(record: dict[str, Any] | None) -> str:
+    """The date of the oldest entry in the GP record. It moves back when the practice allows access to more."""
+    events = ((record or {}).get("tppDcrEvents") or {}).get("data") or []
+    return min((e["date"] for e in events if e.get("date")), default="")
+
+
 def record_parts(data: dict[str, Any]) -> dict[str, list[str]]:
     """What the record holds, as short labels, to tell whether anything has changed since the last AI review.
     Time passing is not a change, so an appointment moving from upcoming to past makes no difference."""

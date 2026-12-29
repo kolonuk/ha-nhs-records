@@ -324,6 +324,10 @@ class NhsClient:
         return await self._app("POST", f"/v1/documents/{document_id}/download",
                                json_body={"type": file_type, "name": name}, raw=True)
 
+    async def results_for_year(self, year: int) -> dict[str, Any]:
+        """The test results of one year. The record itself only holds recent ones."""
+        return (await self._app("GET", f"/v1/patient/historic-test-results/{year}"))["response"]
+
     async def test_result_detail(self, result_id: str) -> str:
         data = await self._app("GET", "/v1/patient/test-result", params={"testResultId": result_id})
         return data["response"]["testResult"]

@@ -20,7 +20,7 @@ Myself, I know it's safe, because I wrote it for a particular purpose just for m
 
   | Sensor | Shows |
   | --- | --- |
-  | Test results | How many, with the list and result text |
+  | Test results | How many, with the newest 200 and their text. Includes earlier years, as far back as your practice allows |
   | Latest test result | The newest one |
   | Next appointment | When your next appointment is (GP or hospital) |
   | Messages | How many messages and letters you have from the NHS App and any third-party services, with their text |
@@ -116,6 +116,12 @@ Before you turn one on, sign in to its website once yourself with the **NHS logi
 - If you use an AI helper, it is given their text.
 - DrDoctor's letters are read from its web pages, so that can stop working if they change. If a service fails, the NHS page and the `errors` attribute of the **Messages** sensor say why, and everything else still updates.
 - This isn't made or approved by Accurx or DrDoctor.
+
+## Seeing more of your GP record
+
+Many practices only show entries from a certain date. If your older results, visits or documents are missing in the NHS App too, ask your practice for full online access to your record, including historic entries.
+
+Once they turn it on, older test results appear by themselves: straight away if older visits appear in your record too, otherwise within a week. A long history arrives in stages, because the text of at most 60 results is fetched at each refresh.
 
 ## Good to know
 

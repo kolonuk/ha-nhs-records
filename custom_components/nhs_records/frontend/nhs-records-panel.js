@@ -172,11 +172,15 @@ class NhsRecordsPanel extends HTMLElement {
         return [this._list(items.slice(0, 10).map(row), "No visits recorded."),
           items.length > 10 ? h("details", {}, h("summary", {}, `Earlier (${items.length - 10})`), h("ul", {}, items.slice(10).map(row))) : null];
       }
-      case "test_results":
-        return this._list((a.items || []).map((r) =>
-          h("li", {}, h("details", {},
-            h("summary", {}, h("b", {}, this._date(r.date)), " ", r.description || "Test result"),
-            h("pre", {}, r.detail || "No detail available.")))), "No test results.");
+      case "test_results": {
+        const row = (r) => h("li", {}, h("details", {},
+          h("summary", {}, h("b", {}, this._date(r.date)), " ", r.description || "Test result"),
+          h("pre", {}, r.detail || "No detail available.")));
+        const items = a.items || [], total = Number(state.state) || items.length;
+        return [this._list(items.slice(0, 30).map(row), "No test results."),
+          items.length > 30 ? h("details", {}, h("summary", {}, `Earlier (${items.length - 30})`), h("ul", {}, items.slice(30).map(row))) : null,
+          total > items.length ? h("div", { class: "updated" }, `Showing the newest ${items.length} of ${total}.`) : null];
+      }
       case "prescriptions":
         return this._list((a.items || []).map((c) =>
           h("li", {}, h("b", {}, c.name || "Medicine"), c.status ? ` [${c.status}${c.last_issued ? " " + this._date(c.last_issued) : ""}]` : "",

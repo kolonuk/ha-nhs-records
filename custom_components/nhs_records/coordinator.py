@@ -34,7 +34,9 @@ from .nhs_client import (
 from .portal import PortalClient
 
 _LOGGER = logging.getLogger(__name__)
-MAX_RESULTS = 50
+MAX_RESULT_DETAILS = 60  # fetched per refresh, newest first; the rest are picked up on the next ones
+FIRST_RESULTS_YEAR = 1990
+RECENT_RESULT_YEARS = 3  # looked at on every refresh; earlier years once a week, or when the record grows backwards
 MAX_DOCUMENT_FETCHES = 25  # per refresh; the rest are picked up on the next one
 IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff"}  # only downloaded when an AI can read them
 SCAN_KINDS = {"pdf", "png", "jpg", "jpeg"}
@@ -58,6 +60,8 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._entry = entry
         self._store: Store[dict[str, str]] = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_details")
         self._details: dict[str, str] | None = None
+        self._older_store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_older_results")
+        self._older: dict[str, Any] | None = None
         self._doc_store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_documents")
         self._doc_cache: dict[str, Any] | None = None
         self._ai_store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_ai")
@@ -167,6 +171,8 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         hospital = await self._optional("hospital", client.hospital, normalise.hospital, prev.get("hospital", _NO_HOSPITAL), last_try)
         messages = await self._optional("messages", client.messages, normalise.messages, prev.get("nhs_messages", []), last_try)
         courses = await self._optional("courses", client.courses, normalise.courses, prev.get("courses", []), last_try)
+        await self._optional("older results", lambda: self._refresh_older_results(client, record), lambda x: x, None, last_try)
+        older = [r for items in (self._older or {}).get("years", {}).values() for r in items]
         medications = normalise.medications((record.get("medications") or {}).get("data"))
         # A cancelled appointment drops out of the NHS App's list but the surgery's reminder message remains.
         tz = dt_util.get_default_time_zone()
@@ -174,7 +180,7 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         unlisted = normalise.unlisted_appointments(normalise.reminders(messages, tz), listed, tz)
         appointments = normalise.with_unlisted(listed, unlisted, dt_util.now())
         return {
-            "test_results": await self._results(client, record.get("testResults", {}).get("data", [])),
+            "test_results": await self._results(client, [*((record.get("testResults") or {}).get("data") or []), *older]),
             "medications": medications,
             "measurements": normalise.measurements(record),
             "test_values": normalise.test_values(record),
@@ -507,27 +513,53 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.ai_busy = False
             self.async_update_listeners()
 
+    async def _refresh_older_results(self, client: NhsClient, record: dict[str, Any]) -> None:
+        """Results from earlier years, which the NHS App only gives a year at a time. A practice can allow access to
+        them at any moment, so the last few years are checked every time and all of them once a week, or as soon as
+        the record starts to reach further back."""
+        if self._older is None:
+            self._older = await self._older_store.async_load() or {"years": {}, "checked": None, "earliest": None}
+        now, earliest = dt_util.utcnow(), normalise.earliest_entry(record)
+        checked = dt_util.parse_datetime(self._older["checked"]) if self._older["checked"] else None
+        everything = (checked is None or now - checked > timedelta(days=6, hours=12)
+                      or bool(earliest and earliest < (self._older["earliest"] or "9999")))
+        this_year = dt_util.now().year
+        try:
+            for year in range(this_year, (FIRST_RESULTS_YEAR if everything else this_year - RECENT_RESULT_YEARS) - 1, -1):
+                found = await client.results_for_year(year)
+                if found.get("hasAccess") is False or found.get("hasErrored"):
+                    continue  # keep what is saved
+                self._older["years"].pop(str(year), None)
+                if found.get("data"):
+                    self._older["years"][str(year)] = found["data"]
+            if everything:
+                self._older["checked"] = now.isoformat()
+            self._older["earliest"] = earliest or self._older["earliest"]
+        finally:
+            await self._older_store.async_save(self._older)
+
     async def _results(self, client: NhsClient, raw: list[dict]) -> list[dict]:
-        """Normalise results, newest first, attaching cached detail text (fetched once per id)."""
+        """Normalise results, newest first and each only once, attaching cached detail text (fetched once per id)."""
         if self._details is None:
             self._details = await self._store.async_load() or {}
-        changed = False
+        changed, fetched = False, 0
         out = []
-        for item in raw:
+        when = lambda r: (r["date"].get("value") if isinstance(r.get("date"), dict) else r.get("date")) or ""  # noqa: E731
+        unique = {r["id"]: r for r in reversed(raw)}  # the record's own copy, which comes first, wins
+        for item in sorted(unique.values(), key=when, reverse=True):
             rid = item["id"]
-            if rid not in self._details:
+            if rid not in self._details and fetched < MAX_RESULT_DETAILS:
                 try:
+                    fetched += 1
                     self._details[rid] = await client.test_result_detail(rid)
                     changed = True
                 except NhsAuthExpired:
                     raise
                 except Exception:  # noqa: BLE001 - one bad detail must not lose the whole refresh
                     _LOGGER.debug("could not fetch detail for a test result; will retry next refresh")
-            date = item.get("date")
-            out.append({"id": rid, "date": date.get("value") if isinstance(date, dict) else date,
+            out.append({"id": rid, "date": when(item) or None,
                         "description": item.get("description"),
                         "detail": normalise.html_to_text(self._details.get(rid)) or None})
         if changed:
             await self._store.async_save(self._details)
-        out.sort(key=lambda r: r["date"] or "", reverse=True)
-        return out[:MAX_RESULTS]
+        return out

@@ -26,6 +26,10 @@ class StandInClient:
         self.device_cookie: str | None = None
         self.logins: list[dict[str, Any]] = []
         self.codes_sent = 0
+        self.results: dict[int, list[dict[str, Any]]] = {}
+        self.results_access = True
+        self.years_asked: list[int] = []
+        self.details_asked: list[str] = []
         self.app_messages: list[dict[str, Any]] = []
         self.closed = False
 
@@ -52,6 +56,14 @@ class StandInClient:
 
     async def record(self) -> dict[str, Any]:
         return {}
+
+    async def results_for_year(self, year: int) -> dict[str, Any]:
+        self.years_asked.append(year)
+        return {"hasAccess": self.results_access, "hasErrored": False, "data": self.results.get(year, [])}
+
+    async def test_result_detail(self, result_id: str) -> str:
+        self.details_asked.append(result_id)
+        return f"<p>Detail of {result_id}</p>"
 
     async def appointments(self) -> dict[str, Any]:
         return {}

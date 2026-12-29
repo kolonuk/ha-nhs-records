@@ -14,6 +14,7 @@ from .coordinator import NhsCoordinator
 from .entity import NhsEntity
 
 MAX_VISITS = 50  # the newest ones; the whole history would make the sensor very large
+MAX_RESULTS = 200
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: NhsConfigEntry,
@@ -76,6 +77,12 @@ class TestResultsSensor(_ListSensor):
     @property
     def items(self) -> list[dict[str, Any]]:
         return self._data["test_results"]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        out = super().extra_state_attributes
+        out["items"] = out["items"][:MAX_RESULTS]
+        return out
 
 
 class LatestTestResultSensor(_Base):

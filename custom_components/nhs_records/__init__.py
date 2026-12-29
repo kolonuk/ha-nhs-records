@@ -91,5 +91,5 @@ async def async_remove_entry(hass: HomeAssistant, entry: NhsConfigEntry) -> None
     from homeassistant.helpers.storage import Store
 
     await remove_device(hass, entry.entry_id)
-    for name in ("details", "documents", "ai", "state"):
+    for name in ("details", "older_results", "documents", "ai", "state"):
         await Store(hass, 1, f"{DOMAIN}_{entry.entry_id}_{name}").async_remove()
