@@ -468,11 +468,12 @@ class NhsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         readings, missing = await self._extra_context()
         tokens = ai.context_tokens(self.hass, self.ai_entity) if self.ai_entity else ai.DEFAULT_CONTEXT_TOKENS
         limit = ai.prompt_chars(tokens)
-        prompt, left_out = ai.build_review(self.data, dt_util.now().date().isoformat(), readings, limit)
+        today = dt_util.now().date().isoformat()
+        prompt, left_out = ai.build_review(self.data, today, readings, limit)
         issues = [f"{name}: no value at the moment, so it is not sent" for name in missing]
         issues += [f"{name}: left out, because there is no room" for name in left_out]
         issues += [f"{r.name}: {r.problem}" for r in readings if r.problem and r.name not in left_out]
-        if "..." in prompt:
+        if prompt != ai.build_review(self.data, today, readings, ai.EVERYTHING * 100)[0]:
             issues.append("Some lists or long texts were shortened to fit. A bigger context window makes more room")
         if not self.ai_entity:
             issues.insert(0, "No AI helper is chosen, so no review is written")

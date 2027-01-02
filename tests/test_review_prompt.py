@@ -161,8 +161,53 @@ def test_a_bigger_context_window_lets_through_more_of_a_letter():
 
 def test_prompt_size_follows_the_context_window():
     assert 6000 <= ai.prompt_chars(8192) <= ai.MAX_PROMPT_CHARS + 100
-    assert ai.prompt_chars(2048) == ai.SMALLEST_PROMPT_CHARS and ai.prompt_chars(1_000_000) == ai.LARGEST_PROMPT_CHARS
-    assert ai.prompt_chars(16384) > ai.prompt_chars(8192)
+    assert ai.prompt_chars(2048) == ai.SMALLEST_PROMPT_CHARS
+    assert ai.prompt_chars(8192) < ai.prompt_chars(16384) < ai.prompt_chars(131072) < ai.prompt_chars(262144)
+
+
+def test_the_prompt_always_leaves_room_to_think_and_answer():
+    for tokens in (8192, 32768, 131072, 262144):
+        assert ai.prompt_chars(tokens) / 2.33 <= tokens * 0.6 + 1
+
+
+def test_cloud_services_are_not_limited_more_than_their_window():
+    assert ai.prompt_chars(ai.CLOUD_CONTEXT_TOKENS) > ai.prompt_chars(131072)
+
+
+def _long_record(n=60):
+    return {**DATA,
+            "test_results": [{"date": f"2026-01-{i % 28 + 1:02d}", "description": f"RESULT{i}", "detail": "r " * 900} for i in range(n)],
+            "documents": [{"date": f"{2026 - i // 12}-{12 - i % 12:02d}-01", "name": f"LETTER{i}", "text": "w " * 3000} for i in range(n)],
+            "visits": [{"date": f"{2026 - i // 12}-{12 - i % 12:02d}-02", "role": "GP", "entries": [{"type": "Note", "text": f"VISIT{i} " + "v " * 900}]} for i in range(n)],
+            "test_values": [{"name": f"VALUE{i}", "value": 1, "flag": "high"} for i in range(n)]}
+
+
+def test_a_large_window_gets_more_items_not_only_longer_ones():
+    counts = []
+    for tokens in (8192, 32768, 131072):
+        limit = ai.prompt_chars(tokens)
+        p = ai.build_review_prompt(_long_record(), "2026-12-18", max_chars=limit)
+        assert len(p) <= limit
+        counts.append([p.count(w) for w in ("LETTER", "RESULT", "VISIT", "VALUE")])
+    assert all(x <= y for x, y in zip(counts[0], counts[1], strict=True))
+    assert all(x < y for x, y in zip(counts[1], counts[2], strict=True))
+
+
+def test_a_record_that_fits_a_large_window_is_sent_whole():
+    d = {**DATA, "documents": [{"date": f"2026-0{i + 1}-01", "name": f"L{i}", "text": "w " * 4500 + f"END{i}"} for i in range(9)]}
+    p = ai.build_review_prompt(d, "2026-12-18", max_chars=ai.prompt_chars(131072))
+    assert all(f"END{i}" in p for i in range(9)) and "..." not in p
+
+
+def test_every_item_is_sent_when_there_is_room_for_it():
+    d = {**DATA, "visits": [{"date": f"{2026 - i // 12}-{12 - i % 12:02d}-02", "role": "GP", "entries": [{"type": "Note", "text": f"VISIT{i}."}]} for i in range(200)]}
+    p = ai.build_review_prompt(d, "2026-12-18", max_chars=ai.prompt_chars(131072))
+    assert p.count("VISIT") - p.count("GP VISITS") == 200
+
+
+def test_newest_items_are_kept_when_a_large_window_is_not_enough():
+    p = ai.build_review_prompt(_long_record(300), "2026-12-18", max_chars=ai.prompt_chars(131072))
+    assert "LETTER0:" in p and "LETTER299:" not in p
 
 
 def test_space_a_short_section_does_not_need_goes_to_the_others():

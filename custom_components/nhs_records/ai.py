@@ -21,9 +21,10 @@ from . import normalise
 # "thinking" models, its reasoning). MAX_PROMPT_CHARS is what fits an 8192-token window, Ollama's default.
 MAX_PROMPT_CHARS = 6500
 SMALLEST_PROMPT_CHARS = 2500
-LARGEST_PROMPT_CHARS = 30000  # more than this makes a review slow or costly without making it better
+USUAL_PROMPT_CHARS = 30000  # what the usual number of items is meant for; see build_review
+EVERYTHING = 1_000_000
 DEFAULT_CONTEXT_TOKENS = 8192
-CLOUD_CONTEXT_TOKENS = 100_000
+CLOUD_CONTEXT_TOKENS = 200_000  # they do not say; current cloud models read at least this much
 _CLOUD_PLATFORMS = {"anthropic", "openai_conversation", "google_generative_ai_conversation", "cloud"}
 MIN_CLIP = 250
 _IN_OTHER_SECTIONS = {"Test result", "Medication", "Medication template", "Attachment"}
@@ -61,9 +62,9 @@ def context_tokens(hass: HomeAssistant, entity_id: str) -> int:
 
 
 def prompt_chars(tokens: int) -> int:
-    """How long the record may be for a context window of this size, leaving room to think and answer."""
+    """How long the record may be for a context window of this size, leaving at least 40% of it to think and answer."""
     room = tokens - max(5400, int(tokens * 0.4))
-    return max(SMALLEST_PROMPT_CHARS, min(LARGEST_PROMPT_CHARS, int(room * 2.33)))
+    return max(SMALLEST_PROMPT_CHARS, int(room * 2.33))
 
 
 def _clip(text: str | None, limit: int) -> str:
@@ -118,7 +119,7 @@ class _Section:
         if self.readings:
             return self._fit_readings(budget)
         if self.texts:
-            texts = self.texts[:max(1, budget // MIN_CLIP)]
+            texts = self.texts if self.need() <= budget else self.texts[:max(1, budget // MIN_CLIP)]
             sizes = share([len(h) + len(b) + 4 for h, b in texts], [1] * len(texts), budget)
             return [h + _clip(b, max(0, n - len(h) - 4)) for (h, b), n in zip(texts, sizes, strict=True)], []
         kept, size = [], 0
@@ -211,15 +212,11 @@ def _day(value: str | None) -> str:
     return (value or "")[:10]
 
 
-def build_review(data: dict[str, Any], today: str, extra: list[Any] | None = None,
-                 max_chars: int = MAX_PROMPT_CHARS) -> tuple[str, list[str]]:
-    """The record as plain text for the AI, and the names of any sensors there was no room for.
-
-    Space is shared between the sections by weight and unused space moves to the longer ones, so a long letter or
-    list can never push out the short facts, and a bigger context window is used for longer letters and results."""
+def _sections(data: dict[str, Any], today: str, extra: list[Any] | None, more: int) -> list[_Section]:
+    """Every part of the record. `more` multiplies how many items of each kind there are and how long they may be."""
     m = data.get("measurements") or {}
     latest = {k: (m.get(k) or [None])[0] for k in ("height_m", "weight_kg", "bmi")}
-    bp = (m.get("bp") or [])[:3]
+    bp = (m.get("bp") or [])[:3 * more]
     measured = [f"- {label} {latest[key]['value']} {unit}".rstrip() + f" ({_day(latest[key]['date'])})"
                 for label, key, unit in (("Height", "height_m", "m"), ("Weight", "weight_kg", "kg"), ("BMI", "bmi", ""))
                 if latest[key]]
@@ -230,7 +227,7 @@ def build_review(data: dict[str, Any], today: str, extra: list[Any] | None = Non
     line = lambda m: f"- {m['name']} (issued {_day(m.get('date'))})"  # noqa: E731
     appts = data.get("appointments", {"upcoming": [], "past": []})
     label = lambda a: f" ({a['status']})" if (a.get("status") or "").lower() not in _NO_LABEL else ""  # noqa: E731
-    notable = [v for v in data.get("test_values", []) if v.get("flag") or "A1c" in v["name"]][:10]
+    notable = [v for v in data.get("test_values", []) if v.get("flag") or "A1c" in v["name"]][:10 * more]
     # Results and prescriptions have their own sections, and staff names are of no use to the AI.
     visits = [(f"{_day(v['date'])}{' ' + v['role'] if v.get('role') else ''}", said) for v in data.get("visits", [])
               if (said := "; ".join(e["text"] for e in v["entries"] if e["type"] not in _IN_OTHER_SECTIONS))]
@@ -238,7 +235,7 @@ def build_review(data: dict[str, Any], today: str, extra: list[Any] | None = Non
     letters = sorted([(d.get("date") or "", d["name"], d["text"]) for d in data.get("documents", []) if d.get("text")]
                      + [(x.get("date") or "", f"{x.get('title') or 'Letter'} from {x.get('sender')}", x["body"])
                         for x in messages if x.get("kind") == "letter" and x.get("body")], reverse=True)
-    sections = [
+    return [
         _Section("MEASUREMENTS RECORDED BY THE GP:", 4, measured),
         _Section("OTHER HEALTH DATA FROM HOME ASSISTANT (watch, scales, sleep machine; the last few days):", 26,
                  readings=[_as_reading(e) for e in extra or []]),
@@ -249,25 +246,38 @@ def build_review(data: dict[str, Any], today: str, extra: list[Any] | None = Non
         _Section("REPEAT PRESCRIPTIONS:", 3, [f"- {c['name']} (status {c.get('status')}, last issued {c.get('last_issued')})"
                                                for c in data.get("courses", [])]),
         _Section("UPCOMING APPOINTMENTS:", 4, [f"- {a['start']} {a['title']}{label(a)}" for a in appts["upcoming"]]),
-        _Section("RECENT APPOINTMENTS:", 4, [f"- {a['start']} {a['title']}{label(a)}" for a in appts["past"][:5]]),
+        _Section("RECENT APPOINTMENTS:", 4, [f"- {a['start']} {a['title']}{label(a)}" for a in appts["past"][:5 * more]]),
         _Section("THINGS THAT NEED DOING:", 5, [f"- {a['summary']}" for a in data.get("actions", [])]),
         _Section("NOTABLE TEST VALUES (out of range or HbA1c; earlier values in brackets):", 8,
                  [f"- {v['name']}: {v['value']:g} {v.get('unit') or ''}".rstrip()
                   + (f" [{v['range']}]" if v.get("range") else "") + (f" {v['flag'].upper()}" if v.get("flag") else "")
-                  + (" (earlier " + ", ".join(f"{p['value']:g}" for p in v["previous"][:3]) + ")" if v.get("previous") else "")
+                  + (" (earlier " + ", ".join(f"{p['value']:g}" for p in v["previous"][:3 * more]) + ")" if v.get("previous") else "")
                   for v in notable]),
         _Section("TEST RESULTS (newest first):", 10,
-                 texts=[(f"- {_day(r.get('date'))} {r.get('description')}: ", _clip(r.get("detail"), 1000)) for r in data.get("test_results", [])[:8]]),
-        _Section("GP VISITS AND NOTES (newest first):", 9, texts=[(f"- {head}: ", _clip(text, 1500)) for head, text in visits[:6]]),
+                 texts=[(f"- {_day(r.get('date'))} {r.get('description')}: ", _clip(r.get("detail"), 1000 * more)) for r in data.get("test_results", [])[:8 * more]]),
+        _Section("GP VISITS AND NOTES (newest first):", 9, texts=[(f"- {head}: ", _clip(text, 1500 * more)) for head, text in visits[:6 * more]]),
         _Section("MESSAGES (newest first):", 5,
-                 texts=[(f"- {_day(x.get('date'))} from {x.get('sender')}: ", _clip(x.get("body"), 1000))
-                        for x in [x for x in messages if x.get("kind") != "letter"][:4]]),
+                 texts=[(f"- {_day(x.get('date'))} from {x.get('sender')}: ", _clip(x.get("body"), 1000 * more))
+                        for x in [x for x in messages if x.get("kind") != "letter"][:4 * more]]),
         _Section("LETTERS AND DOCUMENTS (newest first):", 18,
-                 texts=[(f"- {_day(when)} {name}: ", _clip(text, 4000)) for when, name, text in letters[:6]]),
+                 texts=[(f"- {_day(when)} {name}: ", _clip(text, 4000 * more)) for when, name, text in letters[:6 * more]]),
     ]
-    sections = [s for s in sections if s.need()]
+
+
+def build_review(data: dict[str, Any], today: str, extra: list[Any] | None = None,
+                 max_chars: int = MAX_PROMPT_CHARS) -> tuple[str, list[str]]:
+    """The record as plain text for the AI, and the names of any sensors there was no room for.
+
+    Space is shared between the sections by weight and unused space moves to the longer ones, so a long letter or
+    list can never push out the short facts. The whole record is sent if it fits. If not, older items are left out
+    and long texts shortened, as little as the size allows."""
+    least = max(1, max_chars // USUAL_PROMPT_CHARS)
+    for more in (EVERYTHING, least * 4, least * 2, least):
+        sections = [s for s in _sections(data, today, extra, more) if s.need()]
+        room = max_chars - len(f"Today is {today}.") - sum(len(s.title) + 7 for s in sections)
+        if sum(s.need() for s in sections) <= room:
+            break
     out = [f"Today is {today}."]
-    room = max_chars - len(out[0]) - sum(len(s.title) + 7 for s in sections)
     left_out: list[str] = []
     # The chosen sensors come first, at least in their short form: leaving one out loses it completely, while a
     # letter only gets shorter.

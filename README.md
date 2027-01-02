@@ -84,7 +84,7 @@ You can also press **Review with AI** at any time. If the AI can't be reached, a
 
 ### How much fits
 
-An AI can only read so much at once (its *context window*). For Ollama this is read from its settings in Home Assistant, and cloud services are given more. Anything else is treated as small. Space is shared out automatically: a bigger window means longer letters and more detail. If your sensors don't all fit, the most unusual ones are kept.
+An AI can only read so much at once (its *context window*). For Ollama this is read from its settings in Home Assistant, and cloud services are assumed to read 200,000 tokens. Anything else is treated as small. Your whole record is sent if it fits, leaving room for the answer. If it doesn't, the oldest letters, results and visits are left out first and long ones are shortened. Cloud services charge by length, so a long record costs more with each review. If your sensors don't all fit, the most unusual ones are kept.
 
 To give Ollama more room, open its integration, configure the AI task, and raise **Context window size**. This uses more memory, and too much makes it slow.
 
